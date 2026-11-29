@@ -135,21 +135,19 @@ class PollController extends Controller
     /**
      * Edit a poll the user created — only legal while the poll
      * has zero votes. UpdatePollRequest::authorize() handles both
-     * the ownership and the vote-lock check; reaching this method
-     * means we're cleared to write.
+     * the initial ownership and vote-lock checks. The service must
+     * recheck the explicit actor under its transaction locks.
      */
     public function update(UpdatePollRequest $request, Poll $poll): JsonResponse
     {
         try {
-            $updated = $this->pollService->updatePoll($poll, $request->validated());
+            $updated = $this->pollService->updatePoll($poll, $request->validated(), $request->user()->id);
 
             return ApiService::success(new PollResource($updated));
         } catch (PollVotingException $e) {
-            // Vote-lock race: a vote committed between authorize()
-            // and the updatePoll transaction lock. The service
-            // throws `poll_has_votes_cannot_edit` with HTTP 403 —
-            // surface it as such so the client toast translates
-            // correctly instead of falling through to a generic 500.
+            // Authorization can become stale while the request is in flight.
+            // Preserve the service's actor/ownership/vote-lock error rather
+            // than turning a transaction-level rejection into a generic 500.
             return ApiService::error($e->getCode(), [$e->getMessage()]);
         } catch (Throwable $e) {
             Log::error('Poll update failed', [

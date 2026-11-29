@@ -377,7 +377,7 @@ it('prevents rescheduling or voting on a finalized poll even if its live end dat
     $poll->forceFill(['end_date' => now()->addDays(7)])->save();
     $service = resolve(PollService::class);
 
-    expect(fn () => $service->updatePoll($poll, ['question' => 'Rewritten']))
+    expect(fn () => $service->updatePoll($poll, ['question' => 'Rewritten'], $poll->created_by))
         ->toThrow(PollVotingException::class, 'poll_has_expired');
     expect(fn () => $service->vote($poll->id, [$poll->options[0]->id], $poll->created_by))
         ->toThrow(PollVotingException::class, 'poll_has_expired');

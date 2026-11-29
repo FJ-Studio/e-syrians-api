@@ -184,7 +184,9 @@ class PollService implements PollServiceContract
     /**
      * Update an existing poll. Edits are only legal while the
      * poll has zero votes — the controller / FormRequest enforce
-     * that. This method re-checks the gate INSIDE a transaction
+     * that initially. This method locks the actor before the poll
+     * to recheck availability and ownership against deletion, and
+     * re-checks the vote gate INSIDE the same transaction
      * with a SELECT … FOR UPDATE on the poll row, which serialises
      * against `vote()` (which takes the same lock). That closes
      * the race where a vote was in flight when the FormRequest
@@ -193,11 +195,18 @@ class PollService implements PollServiceContract
      * could end up pointing at a soft-deleted poll_option_id (no
      * FK to catch it), corrupting the option totals.
      */
-    public function updatePoll(Poll $poll, array $data): Poll
+    public function updatePoll(Poll $poll, array $data, int $userId): Poll
     {
         $this->rejectLegacyAllowedVoters($data);
 
-        return DB::transaction(function () use ($poll, $data) {
+        return DB::transaction(function () use ($poll, $data, $userId) {
+            // Match deletion's lock order: actor, then poll. The actor may
+            // have been erased, soft-deleted or scheduled for deletion since
+            // FormRequest authorization.
+            $user = User::query()->lockForUpdate()->find($userId);
+            if ($user === null || $user->hasPendingDeletion()) {
+                throw new PollVotingException('account_unavailable', 403);
+            }
             // Re-acquire the poll WITH a row-level write lock.
             // Concurrent vote() calls also lockForUpdate the poll
             // row, so this serialises edits vs votes against the
@@ -213,6 +222,10 @@ class PollService implements PollServiceContract
                 ->whereKey($poll->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            if ($poll->created_by !== $user->id) {
+                throw new PollVotingException('not_your_poll', 403);
+            }
 
             if ($poll->end_date->lte(now()) || $poll->resultSnapshot()->exists()) {
                 throw new PollVotingException('poll_has_expired', 403);

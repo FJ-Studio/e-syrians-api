@@ -68,6 +68,15 @@ function retentionVote(Poll $poll, User $user, int $option = 0): void
     PollVote::create(['poll_id' => $poll->id, 'poll_option_id' => $poll->options[$option]->id, 'user_id' => $user->id]);
 }
 
+function retentionStoredPollState(int $pollId): array
+{
+    return [
+        'poll' => DB::table('polls')->where('id', $pollId)->first(),
+        'options' => DB::table('poll_options')->where('poll_id', $pollId)->orderBy('id')->get()->all(),
+        'audience_rules' => DB::table('poll_audience_rules')->where('poll_id', $pollId)->orderBy('id')->get()->all(),
+    ];
+}
+
 it('withdraws only the deleted account engagement while its active poll continues to the same deadline', function (): void {
     $owner = retentionUser();
     $other = retentionUser();
@@ -337,6 +346,70 @@ it('rejects stale create vote and reaction requests once the actor is erased', f
     expect(fn () => $service->createPoll([], $actor->id))->toThrow(PollVotingException::class, 'account_unavailable');
     expect($poll->votes()->count())->toBe(0)->and($poll->reactions()->count())->toBe(0);
 });
+
+it('rejects stale poll edits after the author becomes unavailable', function (string $state, bool $private): void {
+    $owner = retentionUser();
+    $poll = retentionPoll($owner, ['is_private' => $private, 'start_date' => now()->addDay(), 'end_date' => now()->addDays(8)]);
+    if ($state === 'erased') {
+        resolve(AccountDeletionServiceContract::class)->hardDeleteAccount($owner);
+    } elseif ($state === 'soft-deleted') {
+        $owner->delete();
+    } else {
+        $owner->forceFill(['deletion_requested_at' => now(), 'deletion_scheduled_for' => now()->addDays(15)])->save();
+    }
+    $before = retentionStoredPollState($poll->id);
+
+    expect(fn () => resolve(PollService::class)->updatePoll($poll, [
+        'question' => 'Stale edit', 'duration' => 30, 'options' => ['Changed', 'Replaced'],
+        'audience_only' => true, 'voters_are_visible' => true, 'gender' => ['f'],
+    ], $owner->id))->toThrow(PollVotingException::class, 'account_unavailable');
+
+    expect(retentionStoredPollState($poll->id))->toEqual($before);
+})->with(['erased', 'soft-deleted', 'pending'])->with(['public' => false, 'private' => true]);
+
+it('rechecks poll ownership under the transaction lock rather than trusting a stale bound model', function (): void {
+    $originalOwner = retentionUser();
+    $currentOwner = retentionUser();
+    $poll = retentionPoll($originalOwner);
+    DB::table('polls')->where('id', $poll->id)->update(['created_by' => $currentOwner->id]);
+    $before = retentionStoredPollState($poll->id);
+
+    expect(fn () => resolve(PollService::class)->updatePoll($poll, [
+        'question' => 'Former owner edit', 'options' => ['New', 'Options'],
+    ], $originalOwner->id))->toThrow(PollVotingException::class, 'not_your_poll');
+
+    expect(retentionStoredPollState($poll->id))->toEqual($before);
+    $updated = resolve(PollService::class)->updatePoll($poll, ['question' => 'Current owner edit'], $currentOwner->id);
+    expect($updated->question)->toBe('Current owner edit')->and($updated->created_by)->toBe($currentOwner->id);
+});
+
+it('rejects an edit author erased after request authorization and preserves the retained poll', function (bool $private): void {
+    $owner = retentionUser();
+    $poll = retentionPoll($owner, ['is_private' => $private, 'start_date' => now()->addDay(), 'end_date' => now()->addDays(8)]);
+    $service = resolve(PollService::class);
+    $retainedState = null;
+
+    // The controller only calls this after FormRequest authorization and
+    // validation. Complete deletion at that boundary, then run the real write.
+    $this->mock(PollServiceContract::class)->shouldReceive('updatePoll')->once()
+        ->andReturnUsing(function (Poll $boundPoll, array $data, int $actorId) use ($owner, $service, &$retainedState): Poll {
+            expect($actorId)->toBe($owner->id);
+            resolve(AccountDeletionServiceContract::class)->hardDeleteAccount($owner);
+            $retainedState = retentionStoredPollState($boundPoll->id);
+
+            return $service->updatePoll($boundPoll, $data, $actorId);
+        });
+
+    $this->patchJson('/polls/'.$poll->id, [
+        'question' => 'Edit after deletion', 'start_date' => now()->addDays(2)->toDateString(),
+        'duration' => 30, 'options' => ['Changed', 'Replaced'], 'audience_only' => true,
+        'voters_are_visible' => true, 'recaptcha_token' => 'test',
+    ], authHeader($owner))->assertForbidden()->assertJsonPath('messages.0', 'account_unavailable');
+
+    expect($retainedState)->not->toBeNull()
+        ->and(retentionStoredPollState($poll->id))->toEqual($retainedState)
+        ->and(DB::table('polls')->where('id', $poll->id)->value('created_by'))->toBeNull();
+})->with(['public' => false, 'private' => true]);
 
 it('does not give a new account using the released email ownership of retained polls', function (): void {
     $owner = retentionUser();
