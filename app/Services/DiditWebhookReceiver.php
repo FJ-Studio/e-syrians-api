@@ -55,8 +55,11 @@ class DiditWebhookReceiver
             return;
         }
         $event = DB::transaction(function () use ($candidate, $payload): ?DiditWebhookEvent {
-            $user = User::query()->lockForUpdate()->find($candidate->user_id);
-            if ($user === null || $user->hasPendingDeletion()) {
+            // Grace-period callbacks still carry references needed for privacy
+            // erasure, including legacy soft-deleted accounts. The worker keeps
+            // its active-account guard and does not process their identity data.
+            $user = User::withTrashed()->lockForUpdate()->find($candidate->user_id);
+            if ($user === null) {
                 return null;
             }
             $attempt = IdentityVerificationAttempt::query()->lockForUpdate()->find($candidate->id);

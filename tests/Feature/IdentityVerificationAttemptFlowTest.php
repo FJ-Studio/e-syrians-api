@@ -32,13 +32,16 @@ function attemptFlowCredit(User $owner): IdentityVerificationCredit
     ]);
 }
 
-function attemptFlowProvider(string $session, string &$environment, bool $failDecision = false): void
+function attemptFlowProvider(string $session, string &$environment, bool $failDecision = false, ?Closure $beforeCreate = null): void
 {
     Http::fake([
-        'https://verification.didit.me/v3/session/' => function (Request $request) use ($session) {
+        'https://verification.didit.me/v3/session/' => function (Request $request) use ($session, $beforeCreate) {
             $attempt = IdentityVerificationAttempt::query()->where('uuid', $request['vendor_data'])->sole();
             expect($attempt->session_creation_started_at)->not->toBeNull()
                 ->and($attempt->credit->status)->toBe('creating');
+            if ($beforeCreate !== null && ($rejection = $beforeCreate($request)) !== null) {
+                return $rejection;
+            }
 
             return Http::response([
                 'session_id' => $session, 'session_kind' => 'user', 'vendor_data' => $attempt->uuid,
@@ -111,6 +114,81 @@ it('does not blindly create a second provider session after an ambiguous timeout
     expect($credit->fresh()->attempt_uuid)->toBe($uuid)
         ->and($credit->fresh()->status)->toBe('creating');
     $this->assertDatabaseCount('identity_verification_attempts', 1);
+    Http::assertSentCount(1);
+});
+
+it('retries a definitively rejected create using the same paid credit and attempt', function (int $rejection): void {
+    $user = User::factory()->create();
+    $credit = attemptFlowCredit($user);
+    Sanctum::actingAs($user);
+    $environment = 'live';
+    $providerStatus = $rejection;
+    $requests = [];
+    attemptFlowProvider((string) Str::uuid(), $environment, false, function (Request $request) use (&$providerStatus, &$requests) {
+        $requests[] = $request['vendor_data'];
+
+        return $providerStatus === 200 ? null : Http::response(['detail' => 'Synthetic provider rejection'], $providerStatus, ['Retry-After' => '37']);
+    });
+    $path = '/users/identity-verification/'.$credit->uuid.'/start';
+    $response = $this->postJson($path, ['consent' => true]);
+    $response->assertStatus($rejection === 429 ? 503 : 502);
+    if ($rejection === 429) {
+        $response->assertHeader('Retry-After', '37');
+    }
+    $attempt = IdentityVerificationAttempt::query()->sole();
+    expect($attempt->session_creation_started_at)->toBeNull()
+        ->and($credit->fresh()->status)->toBe('creating')
+        ->and($attempt->provider_session_id)->toBeNull();
+    $consentedAt = $attempt->consented_at;
+    $this->travel(38)->seconds();
+    $providerStatus = 200;
+    $this->postJson($path, ['consent' => true])->assertOk();
+    expect($requests)->toBe([$attempt->uuid, $attempt->uuid])
+        ->and($credit->fresh()->attempt_uuid)->toBe($attempt->uuid)
+        ->and($credit->fresh()->status)->toBe('pending')
+        ->and($attempt->fresh()->consented_at->equalTo($consentedAt))->toBeTrue();
+    $this->assertDatabaseCount('identity_verification_attempts', 1);
+    $this->assertDatabaseCount('identity_verification_credits', 1);
+    $this->assertDatabaseCount('identity_verification_credit_events', 0);
+    Http::assertSentCount(3);
+})->with([400, 401, 402, 403, 404, 405, 415, 422, 429]);
+
+it('keeps an ambiguous provider refusal reserved instead of retrying its create', function (int $status): void {
+    $user = User::factory()->create();
+    $credit = attemptFlowCredit($user);
+    Sanctum::actingAs($user);
+    $environment = 'live';
+    attemptFlowProvider(
+        (string) Str::uuid(),
+        $environment,
+        false,
+        fn () => Http::response(['detail' => 'Synthetic ambiguous failure'], $status)
+    );
+    $path = '/users/identity-verification/'.$credit->uuid.'/start';
+    $this->postJson($path, ['consent' => true])->assertStatus(502);
+    $attempt = IdentityVerificationAttempt::query()->sole();
+    expect($attempt->session_creation_started_at)->not->toBeNull();
+    $this->postJson($path, ['consent' => true])->assertStatus(503)
+        ->assertJsonPath('messages.0', 'identity_verification_session_confirmation_pending');
+    Http::assertSentCount(1);
+})->with([408, 409, 500, 502, 503, 504]);
+
+it('does not release an error response that already names a possible remote session', function (): void {
+    $user = User::factory()->create();
+    $credit = attemptFlowCredit($user);
+    Sanctum::actingAs($user);
+    $environment = 'live';
+    attemptFlowProvider(
+        (string) Str::uuid(),
+        $environment,
+        false,
+        fn () => Http::response(['session_id' => (string) Str::uuid()], 429)
+    );
+    $path = '/users/identity-verification/'.$credit->uuid.'/start';
+    $this->postJson($path, ['consent' => true])->assertStatus(502);
+    expect(IdentityVerificationAttempt::query()->sole()->session_creation_started_at)->not->toBeNull();
+    $this->postJson($path, ['consent' => true])->assertStatus(503)
+        ->assertJsonPath('messages.0', 'identity_verification_session_confirmation_pending');
     Http::assertSentCount(1);
 });
 

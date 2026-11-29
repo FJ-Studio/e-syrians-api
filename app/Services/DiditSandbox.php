@@ -32,7 +32,9 @@ class DiditSandbox
             abort(502, 'identity_sandbox_provider_unreachable');
         }
 
-        abort_unless($response->successful(), 502, 'identity_sandbox_provider_start_failed');
+        if (! $response->successful()) {
+            $this->rejectCreate($response);
+        }
 
         $id = $response->json('session_id');
         $url = $response->json('url');
@@ -51,6 +53,11 @@ class DiditSandbox
         );
 
         return ['id' => $id, 'url' => $url];
+    }
+
+    protected function rejectCreate(Response $response): never
+    {
+        abort(502, 'identity_sandbox_provider_start_failed');
     }
 
     public function decision(string $session, string $attempt): string

@@ -45,12 +45,15 @@ and [authenticated decision API](https://docs.didit.me/sessions-api/retrieve-ses
 
 Additional application guards:
 
-- 1 MiB body limit, JSON-only parsing with bounded depth, per-IP route throttling,
+- 1 MiB body limit, JSON-only parsing with bounded depth, configurable per-IP
+  route throttling (1,200/minute by default),
   server-side feature flag, expected live application, pinned attempt workflow,
   individual-session kind, and session/opaque attempt correlation.
 - No email-based lookup, account creation, cross-account session adoption, or
-  fallback from sandbox into live. Unknown/deleted attempts and console test
-  deliveries are ignored. Signed malformed/incorrectly bound events are rejected.
+  fallback from sandbox into live. Unknown/permanently deleted attempts and
+  console test deliveries are ignored. During scheduled/soft-deletion grace,
+  minimal correlated inbox candidates are retained for erasure; the worker still
+  skips identity observations. Signed incorrectly bound events are rejected.
 - A session not yet attached may be recovered only for an existing create
   reservation, and only after authenticated decision validation. A reference
   already attached to the attempt/credit cannot be replaced.
@@ -69,13 +72,29 @@ statuses are stored verbatim but do not authorize anything. A transient error,
 decline. Five job attempts use 30/60/300/900-second backoff; exhaustion leaves a
 pending inbox record and a failed job for operator review/retry.
 
+Overload responses use 503, the existing API error envelope and `Retry-After`,
+not 429: Didit does not retry ordinary 4xx webhook responses. The budget is
+server-configurable via `DIDIT_WEBHOOK_RATE_LIMIT`; tune it to receiver capacity.
+This is bounded backpressure, not a guarantee against sustained overload beyond
+Didit's finite retry window. No WAF/provider configuration is changed here.
+
 ## Uncertain session creation
 
-Didit's create documentation does not promise idempotency for repeated
-`vendor_data`. After a timed-out or ambiguous POST, another start returns
+Didit documents reuse of a pending session for the same workflow/vendor pair.
+This checkpoint still conservatively pauses after a timed-out or ambiguous POST:
+another start returns
 `identity_verification_session_confirmation_pending` rather than POSTing again.
 A valid correlated webhook can recover the session and its safe `session_url`;
 the user's next start revalidates it without creating another session.
+
+Explicit create refusals with no returned session reference (400/401/402/403/
+404/405/415/422/429) release only the create-intent marker in a separate locked
+transaction. A retry uses the same credit, attempt UUID, consent and workflow,
+without new credit/ledger entries. A provider 429 surfaces as 503 with its
+`Retry-After` (bounded/fallback delay), not as an end-user authentication error.
+408/409, 5xx, connection failures and malformed successful responses remain
+ambiguous. Never clear an intent after a session/inbox candidate was recorded,
+or restore a concurrently revoked credit. No automatic outbound retry is added.
 
 If no webhook arrives (or the process stops after reserving intent but before
 POST), the reservation needs operator investigation in Didit. Do not clear the
@@ -99,6 +118,7 @@ New server-only placeholders in `.env.example`:
 DIDIT_LIVE_APPLICATION_ID=""
 DIDIT_WEBHOOKS_ENABLED=false
 DIDIT_WEBHOOK_SECRET=""
+DIDIT_WEBHOOK_RATE_LIMIT=1200
 ```
 
 Existing `DIDIT_LIVE_API_KEY` / `DIDIT_LIVE_WORKFLOW_ID` remain server-only and

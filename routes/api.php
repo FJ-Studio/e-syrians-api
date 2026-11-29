@@ -45,7 +45,7 @@ Route::post('/webhooks/stripe/identity-verification', [IdentityVerificationContr
     ->name('webhooks.stripe.identity-verification');
 
 Route::post('/webhooks/didit/identity-verification', DiditWebhookController::class)
-    ->middleware('throttle:120,1,didit_webhooks')
+    ->middleware('throttle:didit-webhooks')
     ->name('webhooks.didit.identity-verification');
 
 Route::get('/donations/settings', DonationSettingsController::class)

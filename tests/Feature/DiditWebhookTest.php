@@ -40,6 +40,7 @@ beforeEach(function (): void {
         'identity-verification.didit.application_id' => DIDIT_TEST_APP,
         'identity-verification.didit.webhooks_enabled' => true,
         'identity-verification.didit.webhook_secret' => DIDIT_TEST_SECRET,
+        'identity-verification.didit.webhook_rate_limit' => 1200,
     ]);
 });
 
@@ -511,3 +512,59 @@ it('checks and erases inbox-only session references before deleting their accoun
         Http::assertSentCount($case === 'already erased' ? 1 : 2);
     }
 })->with(['confirmed', 'wrong owner', 'outage', 'already erased']);
+
+it('accepts legitimate webhook bursts above the old shared IP budget', function (): void {
+    $attempt = diditWebhookAttempt();
+    for ($index = 0; $index < 125; $index++) {
+        postDiditWebhook($this, diditWebhookPayload($attempt))->assertNoContent();
+    }
+    $this->assertDatabaseCount('didit_webhook_events', 125);
+    Queue::assertPushed(ProcessDiditWebhook::class, 125);
+    Http::assertNothingSent();
+});
+
+it('returns retryable overload instead of losing excess webhook deliveries', function (): void {
+    config(['identity-verification.didit.webhook_rate_limit' => 2]);
+    $attempt = diditWebhookAttempt();
+    postDiditWebhook($this, diditWebhookPayload($attempt))->assertNoContent();
+    postDiditWebhook($this, diditWebhookPayload($attempt))->assertNoContent();
+    $retry = diditWebhookPayload($attempt);
+    $response = postDiditWebhook($this, $retry)->assertStatus(503)
+        ->assertJsonPath('messages.0', 'didit_webhook_overloaded');
+    expect((int) $response->headers->get('Retry-After'))->toBeGreaterThan(0);
+    $this->assertDatabaseCount('didit_webhook_events', 2);
+    $this->travel(61)->seconds();
+    postDiditWebhook($this, [...$retry, 'timestamp' => now()->timestamp])->assertNoContent();
+    $this->assertDatabaseCount('didit_webhook_events', 3);
+    Queue::assertPushed(ProcessDiditWebhook::class, 3);
+});
+
+it('retains late create references during deletion grace without processing identity data', function (bool $softDeleted): void {
+    $attempt = diditWebhookAttempt(['provider_session_id' => null, 'session_creation_started_at' => now()]);
+    $attempt->credit->forceFill(['status' => 'creating', 'provider_session_id' => null])->save();
+    $user = $attempt->user;
+    if ($softDeleted) {
+        $user->delete();
+    } else {
+        $user->forceFill(['deletion_requested_at' => now(), 'deletion_scheduled_for' => now()->addDays(15)])->save();
+    }
+    $session = (string) Str::uuid();
+    postDiditWebhook($this, diditWebhookPayload($attempt, ['session_id' => $session]))->assertNoContent();
+    $event = DiditWebhookEvent::query()->sole();
+    expect($event->session_id)->toBe($session);
+    processDiditEvent($event);
+    expect($event->fresh()->status)->toBe('ignored')
+        ->and($attempt->fresh()->provider_status)->toBeNull()
+        ->and($attempt->fresh()->verified_identity)->toBeNull();
+    $this->assertDatabaseCount('identity_verification_status_changes', 0);
+    Http::assertNothingSent();
+
+    $user->forceFill(['deletion_scheduled_for' => now()->subDay()])->save();
+    fakeDiditDecision($attempt, ['session_id' => $session]);
+    Http::fake(['https://verification.didit.me/v3/session/*/delete/' => Http::response([], 200)]);
+    resolve(AccountDeletionServiceContract::class)->hardDeleteAccount($user);
+    $this->assertDatabaseMissing('users', ['id' => $user->id]);
+    $this->assertDatabaseCount('didit_webhook_events', 0);
+    processDiditEvent($event);
+    Http::assertSentCount(2);
+})->with(['scheduled deletion' => [false], 'legacy soft deletion' => [true]]);

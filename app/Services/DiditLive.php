@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services;
 
 use RuntimeException;
+use Illuminate\Http\Client\Response;
+use App\Exceptions\DiditSessionCreateRejected;
 use Illuminate\Http\Client\ConnectionException;
 
 class DiditLive extends DiditSandbox
@@ -39,6 +41,26 @@ class DiditLive extends DiditSandbox
         abort_unless(app()->environment('production', 'testing'), 503, 'identity_live_unavailable');
 
         return parent::create($attempt, $locale);
+    }
+
+    protected function rejectCreate(Response $response): never
+    {
+        // Only explicit refusals with no returned session can release a create
+        // intent. Timeouts, state conflicts, 5xx and malformed successes remain
+        // ambiguous: they may already have created the remote session.
+        if (in_array($response->status(), [400, 401, 402, 403, 404, 405, 415, 422, 429], true)
+            && $response->json('session_id') === null) {
+            $retryAfter = null;
+            if ($response->status() === 429) {
+                $header = $response->header('Retry-After');
+                $retryAfter = strlen($header) <= 6 && ctype_digit($header)
+                    ? max(1, min(86400, (int) $header)) : 60;
+            }
+
+            throw new DiditSessionCreateRejected($response->status(), $retryAfter);
+        }
+
+        parent::rejectCreate($response);
     }
 
     /** @return array{status: string, url: ?string} */

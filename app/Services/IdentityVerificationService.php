@@ -10,6 +10,7 @@ use App\Models\DiditWebhookEvent;
 use Illuminate\Support\Facades\DB;
 use App\Models\IdentityVerificationCredit;
 use App\Models\IdentityVerificationAttempt;
+use App\Exceptions\DiditSessionCreateRejected;
 
 class IdentityVerificationService extends IdentitySandboxService
 {
@@ -66,18 +67,28 @@ class IdentityVerificationService extends IdentitySandboxService
         });
 
         if ($create) {
-            DB::transaction(function () use ($user, $credit, $locale): void {
-                $this->lockUser($user);
-                $entry = IdentityVerificationCredit::query()->where('owner_id', $user->id)->where('uuid', $credit)->lockForUpdate()->firstOrFail();
-                $attempt = IdentityVerificationAttempt::query()->where('credit_id', $entry->id)->lockForUpdate()->sole();
-                abort_unless($entry->status === 'creating' && $entry->attempt_uuid === $attempt->uuid, 409, 'identity_sandbox_credit_unavailable');
-                if ($entry->provider_session_id !== null) {
-                    return;
-                }
-                $session = $this->liveDidit->createSession($attempt->uuid, $locale);
-                $attempt->forceFill(['provider_session_id' => $session['id']])->save();
-                $entry->forceFill(['provider_session_id' => $session['id'], 'provider_url' => $session['url']])->save();
-            });
+            try {
+                DB::transaction(function () use ($user, $credit, $locale): void {
+                    $this->lockUser($user);
+                    $entry = IdentityVerificationCredit::query()->where('owner_id', $user->id)->where('uuid', $credit)->lockForUpdate()->firstOrFail();
+                    $attempt = IdentityVerificationAttempt::query()->where('credit_id', $entry->id)->lockForUpdate()->sole();
+                    abort_unless($entry->status === 'creating' && $entry->attempt_uuid === $attempt->uuid, 409, 'identity_sandbox_credit_unavailable');
+                    if ($entry->provider_session_id !== null) {
+                        return;
+                    }
+                    $session = $this->liveDidit->createSession($attempt->uuid, $locale);
+                    $attempt->forceFill(['provider_session_id' => $session['id']])->save();
+                    $entry->forceFill(['provider_session_id' => $session['id'], 'provider_url' => $session['url']])->save();
+                });
+            } catch (DiditSessionCreateRejected $rejection) {
+                // The intent was committed before the POST. Clear it in a new
+                // transaction, not in the transaction the rejection rolled back.
+                $this->releaseRejectedCreate($user, $credit);
+                // Return the envelope directly so the generic HttpException
+                // renderer does not discard the provider's backoff header.
+                abort(ApiService::error($rejection->httpStatus === 429 ? 503 : 502, 'identity_sandbox_provider_start_failed')
+                    ->withHeaders($rejection->retryAfter === null ? [] : ['Retry-After' => (string) $rejection->retryAfter]));
+            }
         }
 
         return DB::transaction(function () use ($user, $credit): string {
@@ -93,6 +104,26 @@ class IdentityVerificationService extends IdentitySandboxService
             $entry->forceFill(['status' => 'pending'])->save();
 
             return $entry->provider_url;
+        });
+    }
+
+    private function releaseRejectedCreate(User $user, string $credit): void
+    {
+        DB::transaction(function () use ($user, $credit): void {
+            // This only releases a definitively refused intent; it must not
+            // reactivate the account or restore a concurrently revoked credit.
+            if (User::withTrashed()->lockForUpdate()->find($user->id) === null) {
+                return;
+            }
+            $entry = IdentityVerificationCredit::query()->where('owner_id', $user->id)->where('uuid', $credit)->lockForUpdate()->first();
+            if ($entry === null || $entry->status !== 'creating' || $entry->provider_session_id !== null) {
+                return;
+            }
+            $attempt = IdentityVerificationAttempt::query()->where('credit_id', $entry->id)->lockForUpdate()->first();
+            if ($attempt !== null && $attempt->uuid === $entry->attempt_uuid && $attempt->provider_session_id === null
+                && ! DiditWebhookEvent::query()->where('attempt_id', $attempt->id)->exists()) {
+                $attempt->forceFill(['session_creation_started_at' => null])->save();
+            }
         });
     }
 
