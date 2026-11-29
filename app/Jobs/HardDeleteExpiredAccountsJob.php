@@ -17,8 +17,8 @@ use App\Contracts\AccountDeletionServiceContract;
 
 /**
  * Runs daily (see `routes/console.php`). Sweeps every user whose
- * explicit deadline has passed, plus legacy soft-deleted users whose
- * grace period has elapsed, and hard-deletes via AccountDeletionService.
+ * explicit deadline has passed, plus (only when explicitly enabled)
+ * legacy soft-deleted users whose grace period has elapsed.
  *
  * One transaction per user — a single malformed row must not halt
  * the whole batch. Failures are logged and reported but do not

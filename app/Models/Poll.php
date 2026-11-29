@@ -6,6 +6,7 @@ namespace App\Models;
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use App\Enums\AudienceEntryTypeEnum;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,6 +23,7 @@ use Illuminate\Database\Eloquent\Relations\HasManyThrough;
  * @property Carbon|null $invitations_dispatched_at
  * @property Carbon|null $closure_notified_at
  * @property-read PollResultSnapshot|null $resultSnapshot
+ * @property array{email: list<string>, national_id: list<string>}|null $retained_audience
  *
  * @method static Builder<static> visibleTo(?User $user)
  */
@@ -55,7 +57,10 @@ class Poll extends Model
         'audience_id' => 'integer',
         'invitations_dispatched_at' => 'datetime',
         'closure_notified_at' => 'datetime',
+        'retained_audience' => 'array',
     ];
+
+    protected $hidden = ['retained_audience'];
 
     protected $appends = ['ups_count', 'downs_count'];
 
@@ -69,6 +74,24 @@ class Poll extends Model
     public function resultSnapshot(): HasOne
     {
         return $this->hasOne(PollResultSnapshot::class);
+    }
+
+    /** Live voter records follow the setting, independently of aggregate snapshots. */
+    public function canShowVoters(): bool
+    {
+        return $this->voters_are_visible;
+    }
+
+    public function matchesRetainedAudience(User $user): bool
+    {
+        foreach ([AudienceEntryTypeEnum::Email->value => $user->email_hashed,
+            AudienceEntryTypeEnum::NationalId->value => $user->national_id_hashed] as $type => $hash) {
+            if ($hash && in_array($hash, $this->retained_audience[$type] ?? [], true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected static function booted(): void
@@ -202,6 +225,11 @@ class Poll extends Model
      */
     protected function getAudienceAttribute(): array
     {
+        if ($this->retained_audience !== null) {
+            // Keep the existing invite-only discriminator, without exposing
+            // even the hashed identifiers or the deleted creator's list name.
+            return ['allowed_voters' => [], 'allowed_voters_count' => array_sum(array_map('count', $this->retained_audience))];
+        }
         if ($this->audience_id !== null) {
             // Relation is `savedAudience()` (see note on the method),
             // not `audience()` — accessing `$this->audience` here
@@ -293,6 +321,13 @@ class Poll extends Model
      */
     public function audienceCheckFor(?User $user): array
     {
+        if ($this->retained_audience !== null || $this->audience_id !== null) {
+            if ($user && $user->id === $this->created_by) {
+                return [true, []];
+            }
+
+            return $user ? $user->isInAudience($this) : [false, ['unauthenticated']];
+        }
         if (! $this->relationLoaded('audienceRules')) {
             $this->load('audienceRules');
         }
@@ -333,6 +368,7 @@ class Poll extends Model
             $q->where('audience_only', false)
                 ->orWhere('created_by', $user->id)
                 ->orWhere(function (Builder $q) use ($user, $userAge): void {
+                    $q->whereNull('retained_audience')->whereNull('audience_id');
                     // The user matches the audience: no criterion type is unmatched
 
                     // Handle allowed_voter: if poll has allowed_voter rules,
@@ -386,6 +422,35 @@ class Poll extends Model
                     } else {
                         $q->whereDoesntHave('audienceRules', fn ($r) => $r->whereIn('criterion', ['age_min', 'age_max']));
                     }
+                })
+                ->orWhere(function (Builder $q) use ($user): void {
+                    $q->whereNotNull('retained_audience')->where(function (Builder $match) use ($user): void {
+                        $match->whereRaw('1 = 0');
+                        if ($user->email_hashed) {
+                            $match->orWhereJsonContains('retained_audience->email', $user->email_hashed);
+                        }
+                        if ($user->national_id_hashed) {
+                            $match->orWhereJsonContains('retained_audience->national_id', $user->national_id_hashed);
+                        }
+                    });
+                })
+                ->orWhere(function (Builder $q) use ($user): void {
+                    $q->whereNull('retained_audience')->whereNotNull('audience_id')
+                        ->whereHas('savedAudience.entries', function (Builder $entries) use ($user): void {
+                            $entries->where(function (Builder $match) use ($user): void {
+                                $match->whereRaw('1 = 0');
+                                if ($user->email_hashed) {
+                                    $match->orWhere(fn (Builder $email) => $email
+                                        ->where('identifier_type', AudienceEntryTypeEnum::Email->value)
+                                        ->where('identifier_hashed', $user->email_hashed));
+                                }
+                                if ($user->national_id_hashed) {
+                                    $match->orWhere(fn (Builder $id) => $id
+                                        ->where('identifier_type', AudienceEntryTypeEnum::NationalId->value)
+                                        ->where('identifier_hashed', $user->national_id_hashed));
+                                }
+                            });
+                        });
                 });
         });
     }

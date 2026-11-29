@@ -386,6 +386,7 @@ it('leaves users still in the grace period untouched', function (): void {
 });
 
 it('hard-deletes related rows for both scheduled and legacy soft-deleted users', function (bool $legacy): void {
+    config(['e-syrians.account_deletion.legacy_sweep_enabled' => true]);
     $user = User::factory()->create([
         ...($legacy ? ['deleted_at' => now()->subDays(16)] : [
             'deletion_requested_at' => now()->subDays(16),

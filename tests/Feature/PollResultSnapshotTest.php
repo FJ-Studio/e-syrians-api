@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Models\Poll;
 use App\Models\User;
 use App\Models\PollVote;
+use App\Models\UserBlock;
 use App\Models\PollOption;
 use App\Services\PollService;
 use App\Models\PollAudienceRule;
@@ -18,6 +19,7 @@ use App\Exceptions\PollReactionException;
 use Illuminate\Support\Facades\Exceptions;
 use App\Services\PollResultSnapshotService;
 use Illuminate\Console\Scheduling\Schedule;
+use App\Contracts\AccountDeletionServiceContract;
 
 beforeEach(function (): void {
     $this->travelTo(now()->startOfSecond());
@@ -200,6 +202,167 @@ it('does not bypass audience-only visibility when frozen results exist', functio
         ->assertForbidden()->assertJsonPath('messages.0', 'poll_visible_to_targeted_audience_only');
 });
 
+it('keeps enabled live voter previews alongside frozen results', function (bool $removeBallots): void {
+    $poll = resultSnapshotPoll(['voters_are_visible' => true]);
+    castSnapshotFixtureVotes($poll);
+    resolve(PollResultSnapshotService::class)->finalizeExpiredPoll($poll->id);
+    if ($removeBallots) {
+        $poll->votes()->delete();
+        $poll->options()->delete();
+    }
+
+    $visibleVoters = $removeBallots ? 0 : 2;
+    $this->getJson('/polls/'.$poll->id)
+        ->assertOk()->assertJsonPath('data.voters_are_visible', true)
+        ->assertJsonPath('data.unique_voters_count', 2)
+        ->assertJsonPath('data.options.0.votes_count', 2)
+        ->assertJsonPath('data.options.0.percentage', 66.67)
+        ->assertJsonCount($visibleVoters, 'data.options.0.voters_preview');
+
+    $listing = $this->getJson('/polls?year='.$poll->created_at->year.'&month='.$poll->created_at->month)
+        ->assertOk()->json('data.polls');
+    $listed = collect($listing)->firstWhere('id', $poll->id);
+    expect($listed['voters_are_visible'])->toBeTrue()
+        ->and($listed['options'][0]['voters_preview'])->toHaveCount($visibleVoters);
+
+    $this->getJson('/users/my-polls', authHeader($poll->user))
+        ->assertOk()->assertJsonPath('data.polls.0.voters_are_visible', true)
+        ->assertJsonCount($visibleVoters, 'data.polls.0.options.0.voters_preview');
+    expect(Poll::findOrFail($poll->id)->voters_are_visible)->toBeTrue();
+})->with(['ballots still present' => [false], 'ballots and options removed' => [true]]);
+
+it('lists surviving voters after finalization regardless of a moved live deadline', function (string $state): void {
+    $poll = resultSnapshotPoll(['voters_are_visible' => true]);
+    castSnapshotFixtureVotes($poll);
+    resolve(PollResultSnapshotService::class)->finalizeExpiredPoll($poll->id);
+    if ($state === 'ballots removed') {
+        $poll->votes()->delete();
+    } elseif ($state === 'deadline moved') {
+        $poll->forceFill(['end_date' => now()->addWeek()])->save();
+    }
+
+    $this->getJson('/polls/option-voters?poll_option_id='.$poll->options[0]->id, authHeader($poll->user))
+        ->assertOk()->assertJsonPath('data.total', $state === 'ballots removed' ? 0 : 2)
+        ->assertJsonCount($state === 'ballots removed' ? 0 : 2, 'data.data');
+})->with(['ballots present', 'ballots removed', 'deadline moved']);
+
+it('preserves live voter previews and the voter-list response for active polls', function (): void {
+    $poll = resultSnapshotPoll(['voters_are_visible' => true, 'end_date' => now()->addDay()]);
+    castSnapshotFixtureVotes($poll);
+    $headers = authHeader($poll->user);
+
+    $this->getJson('/polls/'.$poll->id, $headers)
+        ->assertOk()->assertJsonPath('data.voters_are_visible', true)
+        ->assertJsonCount(2, 'data.options.0.voters_preview');
+    $this->getJson('/polls/option-voters?poll_option_id='.$poll->options[0]->id, $headers)
+        ->assertOk()->assertJsonPath('data.total', 2)->assertJsonCount(2, 'data.data');
+    expect(PollResultSnapshot::where('poll_id', $poll->id)->exists())->toBeFalse();
+});
+
+it('keeps configured-hidden voter lists unavailable before and after finalization', function (bool $finalized): void {
+    $poll = resultSnapshotPoll(['voters_are_visible' => false, 'end_date' => $finalized ? now()->subSecond() : now()->addDay()]);
+    castSnapshotFixtureVotes($poll);
+    if ($finalized) {
+        resolve(PollResultSnapshotService::class)->finalizeExpiredPoll($poll->id);
+    }
+
+    $this->getJson('/polls/'.$poll->id)->assertOk()
+        ->assertJsonPath('data.voters_are_visible', false)
+        ->assertJsonMissingPath('data.options.0.voters_preview');
+    $this->getJson('/polls/option-voters?poll_option_id='.$poll->options[0]->id, authHeader($poll->user))
+        ->assertForbidden()->assertJsonPath('messages.0', 'voters_not_visible');
+})->with(['active' => [false], 'finalized' => [true]]);
+
+it('requires authentication for the voter-list endpoint even for finalized polls', function (): void {
+    $poll = resultSnapshotPoll(['voters_are_visible' => true]);
+    resolve(PollResultSnapshotService::class)->finalizeExpiredPoll($poll->id);
+
+    $this->getJson('/polls/option-voters?poll_option_id='.$poll->options[0]->id)->assertUnauthorized();
+});
+
+it('keeps blocked voters out of previews and paginated lists without changing totals', function (bool $finalized): void {
+    $poll = resultSnapshotPoll(['voters_are_visible' => true, 'end_date' => $finalized ? now()->subSecond() : now()->addDay()]);
+    castSnapshotFixtureVotes($poll);
+    if ($finalized) {
+        resolve(PollResultSnapshotService::class)->finalizeExpiredPoll($poll->id);
+    }
+    $blockedId = $poll->votes()->where('user_id', '!=', $poll->created_by)->value('user_id');
+    UserBlock::create(['blocker_id' => $poll->created_by, 'blocked_id' => $blockedId]);
+    $headers = authHeader($poll->user);
+
+    $this->getJson('/polls/'.$poll->id, $headers)
+        ->assertOk()->assertJsonCount(1, 'data.options.0.voters_preview')
+        ->assertJsonPath('data.unique_voters_count', 2);
+    $this->getJson('/polls/option-voters?poll_option_id='.$poll->options[0]->id, $headers)
+        ->assertOk()->assertJsonPath('data.total', 1)->assertJsonCount(1, 'data.data')
+        ->assertJsonPath('data.data.0.id', (string) $poll->user->uuid);
+})->with(['active' => [false], 'finalized' => [true]]);
+
+it('paginates remaining voter identities while preserving the larger frozen result after account deletion', function (): void {
+    $poll = resultSnapshotPoll(['voters_are_visible' => true]);
+    castSnapshotFixtureVotes($poll);
+    $others = User::factory()->count(23)->create();
+    foreach ($others as $user) {
+        PollVote::create(['poll_id' => $poll->id, 'poll_option_id' => $poll->options[0]->id, 'user_id' => $user->id]);
+    }
+    $snapshot = resolve(PollResultSnapshotService::class)->finalizeExpiredPoll($poll->id);
+    $before = $snapshot->fresh()->getAttributes();
+    $deletedUuid = (string) $poll->user->uuid;
+    resolve(AccountDeletionServiceContract::class)->hardDeleteAccount($poll->user);
+    $headers = authHeader($others->first());
+    $url = '/polls/option-voters?poll_option_id='.$poll->options[0]->id;
+
+    $page1 = $this->getJson($url.'&page=1', $headers)->assertOk()
+        ->assertJsonPath('data.total', 24)->assertJsonPath('data.current_page', 1)
+        ->assertJsonPath('data.last_page', 2)->assertJsonCount(20, 'data.data')->json('data.data');
+    $page2 = $this->getJson($url.'&page=2', $headers)->assertOk()
+        ->assertJsonPath('data.total', 24)->assertJsonPath('data.current_page', 2)
+        ->assertJsonCount(4, 'data.data')->json('data.data');
+    expect(collect([...$page1, ...$page2])->pluck('id')->unique())->toHaveCount(24)
+        ->not->toContain($deletedUuid);
+    $this->getJson('/polls/'.$poll->id, $headers)->assertOk()
+        ->assertJsonPath('data.voters_are_visible', true)
+        ->assertJsonPath('data.options.0.votes_count', 25)
+        ->assertJsonPath('data.unique_voters_count', 25)
+        ->assertJsonCount(3, 'data.options.0.voters_preview');
+    expect($snapshot->fresh()->getAttributes())->toBe($before);
+});
+
+it('uses snapshot option membership to allow archived options but deny discarded live options', function (bool $finalized): void {
+    $poll = resultSnapshotPoll(['voters_are_visible' => true, 'end_date' => $finalized ? now()->subSecond() : now()->addDay()]);
+    castSnapshotFixtureVotes($poll);
+    if ($finalized) {
+        resolve(PollResultSnapshotService::class)->finalizeExpiredPoll($poll->id);
+    }
+    $poll->options[0]->delete();
+    $response = $this->getJson('/polls/option-voters?poll_option_id='.$poll->options[0]->id, authHeader($poll->user));
+    if ($finalized) {
+        $response->assertOk()->assertJsonPath('data.total', 2)->assertJsonCount(2, 'data.data');
+    } else {
+        $response->assertNotFound();
+    }
+})->with(['discarded live option' => [false], 'finalized option' => [true]]);
+
+it('does not bypass audience-only access when listing voters of finalized polls', function (): void {
+    $poll = resultSnapshotPoll(['audience_only' => true, 'voters_are_visible' => true]);
+    castSnapshotFixtureVotes($poll);
+    PollAudienceRule::create(['poll_id' => $poll->id, 'criterion' => 'country', 'value' => 'US']);
+    resolve(PollResultSnapshotService::class)->finalizeExpiredPoll($poll->id);
+    $outside = User::factory()->create(['country' => 'DE']);
+    $this->getJson('/polls/option-voters?poll_option_id='.$poll->options[0]->id, authHeader($outside))
+        ->assertForbidden();
+});
+
+it('does not expose a finalized private poll through its voter-list endpoint', function (): void {
+    $poll = resultSnapshotPoll(['is_private' => true, 'voters_are_visible' => true]);
+    castSnapshotFixtureVotes($poll);
+    resolve(PollResultSnapshotService::class)->finalizeExpiredPoll($poll->id);
+    $outside = User::factory()->create();
+
+    $this->getJson('/polls/option-voters?poll_option_id='.$poll->options[0]->id, authHeader($outside))
+        ->assertNotFound();
+});
+
 it('rejects voting at the exact expiry time', function (): void {
     $poll = resultSnapshotPoll(['end_date' => now()]);
 
@@ -214,7 +377,7 @@ it('prevents rescheduling or voting on a finalized poll even if its live end dat
     $poll->forceFill(['end_date' => now()->addDays(7)])->save();
     $service = resolve(PollService::class);
 
-    expect(fn () => $service->updatePoll($poll, ['question' => 'Rewritten']))
+    expect(fn () => $service->updatePoll($poll, ['question' => 'Rewritten'], $poll->created_by))
         ->toThrow(PollVotingException::class, 'poll_has_expired');
     expect(fn () => $service->vote($poll->id, [$poll->options[0]->id], $poll->created_by))
         ->toThrow(PollVotingException::class, 'poll_has_expired');

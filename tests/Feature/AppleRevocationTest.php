@@ -231,6 +231,7 @@ it('revokes every client grant before permanent deletion and removes encrypted t
 });
 
 it('preserves accounts and grants on revocation failure and succeeds on the next sweep', function (bool $legacy): void {
+    config(['e-syrians.account_deletion.legacy_sweep_enabled' => true]);
     Exceptions::fake();
     Http::fake(['https://appleid.apple.com/auth/revoke' => Http::sequence()->push('', 503)->push('', 200)]);
     $user = User::factory()->create([

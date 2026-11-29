@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Http\Resources;
 
 use Exception;
+use App\Models\PollVote;
+use App\Models\PollOption;
 use Illuminate\Http\Request;
 use App\Contracts\FileUploadServiceContract;
 use Illuminate\Http\Resources\Json\JsonResource;
 
+/** @mixin PollOption */
 class PollOptionResource extends JsonResource
 {
     /**
@@ -23,27 +26,7 @@ class PollOptionResource extends JsonResource
             'poll_id' => $this->poll_id,
             'option_text' => $this->option_text,
             'created_at' => $this->created_at,
-            'user' => $this->whenLoaded('user', function () {
-                $fileService = resolve(FileUploadServiceContract::class);
-                $avatarUrl = null;
-                if ($this->user->avatar) {
-                    try {
-                        $avatarUrl = $fileService->temporaryUrl(
-                            $this->user->avatar,
-                            (int) config('e-syrians.files.avatar.ttl', 60),
-                        );
-                    } catch (Exception $e) {
-                        $avatarUrl = null;
-                    }
-                }
-
-                return [
-                    'uuid' => $this->user->uuid,
-                    'name' => $this->user->name,
-                    'surname' => $this->user->surname,
-                    'avatar' => $avatarUrl,
-                ];
-            }),
+            'user' => $this->relationLoaded('user') ? new PublicUserReferenceResource($this->user, true) : null,
             'votes_count' => $this->votes_count ?? 0,
             'percentage' => $this->when(isset($this->percentage), $this->percentage),
         ];
@@ -51,27 +34,31 @@ class PollOptionResource extends JsonResource
         // Include voters_preview when the relationship is loaded
         if ($this->relationLoaded('latestVoters')) {
             $fileService = resolve(FileUploadServiceContract::class);
-            $data['voters_preview'] = $this->latestVoters->map(function ($vote) use ($fileService) {
-                $user = $vote->user;
-                $avatarUrl = null;
-                if ($user->avatar) {
-                    try {
-                        $avatarUrl = $fileService->temporaryUrl(
-                            $user->avatar,
-                            (int) config('e-syrians.files.avatar.ttl', 60),
-                        );
-                    } catch (Exception $e) {
-                        $avatarUrl = null;
+            // A deletion can commit between selecting votes and eager-loading
+            // their users. Never serialize a missing/deleted public identity.
+            $data['voters_preview'] = $this->latestVoters
+                ->filter(fn (PollVote $vote): bool => $vote->user !== null && ! $vote->user->trashed())
+                ->values()->map(function ($vote) use ($fileService) {
+                    $user = $vote->user;
+                    $avatarUrl = null;
+                    if ($user->avatar) {
+                        try {
+                            $avatarUrl = $fileService->temporaryUrl(
+                                $user->avatar,
+                                (int) config('e-syrians.files.avatar.ttl', 60),
+                            );
+                        } catch (Exception $e) {
+                            $avatarUrl = null;
+                        }
                     }
-                }
 
-                return [
-                    'id' => $user->uuid,
-                    'name' => $user->name,
-                    'surname' => $user->surname,
-                    'avatar' => $avatarUrl,
-                ];
-            });
+                    return [
+                        'id' => $user->uuid,
+                        'name' => $user->name,
+                        'surname' => $user->surname,
+                        'avatar' => $avatarUrl,
+                    ];
+                });
         }
 
         return $data;

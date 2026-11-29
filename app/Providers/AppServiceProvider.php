@@ -148,7 +148,7 @@ class AppServiceProvider extends ServiceProvider
             if (! $poll) {
                 abort(404);
             }
-            if ($poll->is_private && $poll->created_by !== auth('sanctum')->id()) {
+            if ($poll->is_private && (auth('sanctum')->id() === null || $poll->created_by !== auth('sanctum')->id())) {
                 abort(404);
             }
             return $poll;

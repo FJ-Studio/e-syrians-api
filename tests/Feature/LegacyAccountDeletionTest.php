@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Exceptions;
 use App\Contracts\AccountDeletionServiceContract;
 
 beforeEach(function (): void {
+    config(['e-syrians.account_deletion.legacy_sweep_enabled' => true]);
     $this->freezeTime();
     Http::preventStrayRequests();
     Mail::fake();

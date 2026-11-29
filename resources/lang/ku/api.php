@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'deleted_user' => 'Bikarhênerê jêbirî',
     // Nasname / Authentication
     'unauthenticated' => 'Nasname nehat erêkirin',
     'logged_out' => 'Bi serkeftî hatî derketin',

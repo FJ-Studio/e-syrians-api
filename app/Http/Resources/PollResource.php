@@ -30,6 +30,7 @@ class PollResource extends JsonResource
         /** @var Poll $poll */
         $poll = $this->resource;
         $snapshot = $poll->resultSnapshot;
+        $votersAreVisible = $poll->canShowVoters();
         $uniqueVoters = $snapshot->unique_voters_count ?? $this->unique_voters_count ?? 0;
         $totalVotes = $snapshot->total_votes ?? $this->total_votes ?? 0;
         $options = $snapshot !== null
@@ -94,7 +95,7 @@ class PollResource extends JsonResource
             'reveal_results' => $this->reveal_results,
             'ups_count' => $this->ups_count,
             'downs_count' => $this->downs_count,
-            'voters_are_visible' => $this->voters_are_visible,
+            'voters_are_visible' => $votersAreVisible,
             'audience_only' => $this->audience_only,
             // `is_private` is creator-only. The flag is normally
             // hidden by the public_polls global scope so non-owners
@@ -135,14 +136,15 @@ class PollResource extends JsonResource
                 : ($this->votes_count ?? $uniqueVoters),
 
             'user' => $this->relationLoaded('user')
-                ? new UserResource($this->user)
+                ? new PublicUserReferenceResource($this->user)
                 : null,
 
             'options' => $snapshot !== null || $this->relationLoaded('options')
                 ? PollOptionResource::collection(
-                    $options->map(function ($option) use ($revealResults, $userId, $totalVotes, $snapshot) {
-                        // Load voters preview when voters are visible
-                        if ($this->voters_are_visible) {
+                    $options->map(function ($option) use ($revealResults, $userId, $totalVotes, $snapshot, $votersAreVisible) {
+                        // Aggregate values come from the snapshot; optional
+                        // previews still come from surviving live voter rows.
+                        if ($votersAreVisible) {
                             $option->load([
                                 'latestVoters' => function (HasMany $votes) use ($userId): void {
                                     UserBlock::excludeFor($votes->getQuery(), 'poll_votes.user_id', $userId)->whereHas('user');

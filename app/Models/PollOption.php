@@ -21,9 +21,9 @@ class PollOption extends Model
     /**
      * Get the poll that the poll option belongs to.
      *
-     * @return BelongsTo
+     * @return BelongsTo<Poll, $this>
      */
-    public function poll()
+    public function poll(): BelongsTo
     {
         return $this->belongsTo(Poll::class);
     }
@@ -31,9 +31,9 @@ class PollOption extends Model
     /**
      * Get the votes for the poll option.
      *
-     * @return HasMany
+     * @return HasMany<PollVote, $this>
      */
-    public function votes()
+    public function votes(): HasMany
     {
         return $this->hasMany(PollVote::class);
     }
@@ -42,9 +42,9 @@ class PollOption extends Model
      * Get the latest 3 voters for the poll option.
      * Only selects the minimum user fields needed for display (privacy).
      *
-     * @return HasMany
+     * @return HasMany<PollVote, $this>
      */
-    public function latestVoters()
+    public function latestVoters(): HasMany
     {
         return $this->hasMany(PollVote::class)->latest()->take(3)->with('user:id,uuid,name,surname,avatar');
     }
@@ -52,9 +52,9 @@ class PollOption extends Model
     /**
      * Get the user that created the poll option.
      *
-     * @return BelongsTo
+     * @return BelongsTo<User, $this>
      */
-    public function user()
+    public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
     }
