@@ -58,9 +58,72 @@ client/Filament changes, or automatic retries/sales are introduced. Future
 revocation/expiry enforcement must be reviewed separately: observing a withdrawn
 decision here deliberately does **not** remove an existing identity badge.
 
+## Withdrawal/expiry rules and metadata — revocation/expiry checkpoint 2
+
+This follow-up is provider-only bookkeeping, not account eligibility enforcement.
+`IdentityVerificationProviderDecision` strictly interprets current raw status:
+
+| Didit status | Provider-only interpretation |
+| --- | --- |
+| `Approved` | Approved (not proof of profile matching). |
+| `Declined` | Withdrawn if this attempt has a recorded prior approval; otherwise declined. |
+| `In Review`, `Resubmitted`, or an unfinished state | Suspended after a recorded approval; otherwise pending. |
+| `Kyc Expired` | Expired identity verification. |
+| `Expired`, `Abandoned` | Incomplete session, not the same as identity expiry. |
+| Missing/unknown/differently cased value | Unknown; never interpreted as approval. |
+
+Didit [documents reviewer reversals and expiry policy](https://docs.didit.me/integration/verification-statuses).
+Reapproval is recorded, but it does not restore a refunded credit or activate a
+binding. First approval time is retained. Audit rows snapshot their interpretation
+at observation time, so a decline before first approval does not retrospectively
+become a withdrawal. No attempt selects or updates another attempt's binding.
+
+`DiditDecisionMetadata` discards full reports and retains only:
+
+- `provider_expires_at`: normalized, explicitly timezone-qualified provider
+  timestamp. The [decision API](https://docs.didit.me/sessions-api/retrieve-session)
+  describes `expires_at` for session expiry and computed KYC expiry; it is **not**
+  automatically copied to account `valid_until` or treated as identity invalidity.
+- `document_expires_on`: strict YYYY-MM-DD from the current top-level
+  `id_verifications[]` report, with `document_expiry_node_id` as provenance.
+  A single unambiguous document report can establish that node once. Subsequent
+  observations use only the pinned node, regardless of array order. Multiple
+  initial reports, duplicate nodes or unattributed dates are ambiguous, not a
+  reason to choose the first/earliest/latest document. Historical submissions,
+  POA, NFC and arbitrary document-AI dates are not substituted.
+- Separate provider/document metadata flags: available, missing, invalid,
+  ambiguous, not applicable. Wallet/registry ID methods need not have document
+  expiry. Missing expiry is unknown, not a promise of indefinite validity.
+
+Optional invalid/missing/ambiguous dates do not suppress a confirmed status
+change. Their current date value becomes null and the flag explains why; older
+values remain in append-only audit rows. A pinned node is retained, never silently
+reassigned. Unknown optional method/shape is flagged rather than ingested.
+Date-only values are never shifted by timezone conversion or converted to an
+expiry instant. Past link/document dates alone do not expire an approval: Didit's
+country/document-specific Allow expired policy and reviewer decisions must be
+respected. `Kyc Expired` is authoritative here; no one-year TTL, local midnight
+expiry, or stricter fallback policy is invented.
+
+The shared sync atomically stores metadata and history, including same-status
+metadata corrections; normalized duplicates only refresh freshness. The new
+migration adds nullable metadata/audit fields without backfilling older rows,
+and widens the pre-existing provider deadline to DATETIME for dates beyond
+MySQL TIMESTAMP's 2038 limit. Rollback removes the added fields, retaining audit
+rows and the pre-existing deadline/date fields; it deliberately does not narrow
+the deadline type and risk losing post-2038 values. No application DB migration
+or production backfill is performed as part of this review checkpoint.
+
+New metadata and decision classifications are not added to API resources or
+model serialization allowlists. Matching, profiles, bindings, badge policy,
+entitlements, community permissions, clients and Filament are untouched. The
+pre-existing pending/in-review manual wallet projection is unchanged. No
+scheduler, new session, automatic retry, purchase or provider mutation is added.
+
 The worker does **not** use the webhook's announced status as its decision. It
 does not write extracted claims, matching fields, user profile fields, bindings,
-credit statuses or financial ledger events. Its only credit update is attaching
+credit statuses or financial ledger events. It retains only the lifecycle
+metadata allowlist described above. Its only credit update is attaching
 a confirmed session/validated URL to a still-creating reservation after an
 uncertain create. It never restores a refunded credit or grants a badge.
 

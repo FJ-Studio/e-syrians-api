@@ -8,8 +8,10 @@ use LogicException;
 use Illuminate\Support\Str;
 use Illuminate\Support\Carbon;
 use Illuminate\Database\Eloquent\Model;
+use App\Enums\IdentityVerificationProviderDecision;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use App\Enums\IdentityVerificationExpiryMetadataStatus;
 
 /**
  * @property int $id
@@ -29,6 +31,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property ?Carbon $approved_at
  * @property ?Carbon $provider_expires_at
  * @property ?Carbon $document_expires_on
+ * @property ?string $document_expiry_node_id
+ * @property ?IdentityVerificationExpiryMetadataStatus $provider_expiry_metadata_status
+ * @property ?IdentityVerificationExpiryMetadataStatus $document_expiry_metadata_status
  * @property ?array<array-key, mixed> $verified_identity
  */
 class IdentityVerificationAttempt extends Model
@@ -50,6 +55,8 @@ class IdentityVerificationAttempt extends Model
             'approved_at' => 'datetime',
             'provider_expires_at' => 'datetime',
             'document_expires_on' => 'date',
+            'provider_expiry_metadata_status' => IdentityVerificationExpiryMetadataStatus::class,
+            'document_expiry_metadata_status' => IdentityVerificationExpiryMetadataStatus::class,
             'verified_identity' => 'encrypted:array',
         ];
     }
@@ -72,7 +79,7 @@ class IdentityVerificationAttempt extends Model
                 }
             }
 
-            foreach (['uuid', 'user_id', 'credit_id', 'provider', 'environment', 'provider_session_id', 'workflow_id', 'application_id'] as $field) {
+            foreach (['uuid', 'user_id', 'credit_id', 'provider', 'environment', 'provider_session_id', 'workflow_id', 'application_id', 'document_expiry_node_id'] as $field) {
                 if ($attempt->exists && $attempt->getRawOriginal($field) !== null && $attempt->isDirty($field)) {
                     throw new LogicException('Verification attempt ownership and provider references cannot be reassigned.');
                 }
@@ -85,6 +92,13 @@ class IdentityVerificationAttempt extends Model
                 throw new LogicException('Only minimal verified identity claims may be stored.');
             }
         });
+    }
+
+    // Provider-only interpretation. This does not evaluate account eligibility,
+    // select an attempt, update a binding, or claim the profile has been matched.
+    public function providerDecision(): IdentityVerificationProviderDecision
+    {
+        return IdentityVerificationProviderDecision::fromStatus($this->provider_status, $this->approved_at !== null);
     }
 
     /** @return BelongsTo<User, $this> */
