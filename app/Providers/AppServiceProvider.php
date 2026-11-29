@@ -29,6 +29,7 @@ use App\Contracts\AuthServiceContract;
 use App\Contracts\PollServiceContract;
 use Illuminate\Support\Facades\Config;
 use App\Contracts\StatsServiceContract;
+use App\Services\DiditWebhookTelemetry;
 use App\Services\FeatureRequestService;
 use Illuminate\Support\ServiceProvider;
 use App\Contracts\DeviceServiceContract;
@@ -40,6 +41,7 @@ use App\Contracts\AudienceServiceContract;
 use App\Contracts\ExpoPushServiceContract;
 use App\Contracts\PasswordServiceContract;
 use App\Contracts\UserPollServiceContract;
+use Laravel\Nightwatch\Facades\Nightwatch;
 use App\Contracts\FileUploadServiceContract;
 use App\Contracts\VerificationServiceContract;
 use Illuminate\Auth\Notifications\VerifyEmail;
@@ -90,6 +92,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Nightwatch::redactRequests([DiditWebhookTelemetry::class, 'redact']);
+
         foreach ([User::class, Poll::class, FeatureRequest::class, UserVerification::class] as $model) {
             $model::observe(PlatformNotificationObserver::class);
         }

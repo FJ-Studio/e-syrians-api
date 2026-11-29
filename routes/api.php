@@ -16,6 +16,7 @@ use App\Http\Controllers\UserPollController;
 use App\Http\Controllers\TwoFactorController;
 use App\Http\Controllers\UserBlockController;
 use App\Http\Controllers\AnnouncementController;
+use App\Http\Controllers\DiditWebhookController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\RecoveryCodeController;
 use App\Http\Controllers\VerificationController;
@@ -42,6 +43,10 @@ Route::get('/ping', function () {
 
 Route::post('/webhooks/stripe/identity-verification', [IdentityVerificationController::class, 'stripeWebhook'])
     ->name('webhooks.stripe.identity-verification');
+
+Route::post('/webhooks/didit/identity-verification', DiditWebhookController::class)
+    ->middleware('throttle:120,1,didit_webhooks')
+    ->name('webhooks.didit.identity-verification');
 
 Route::get('/donations/settings', DonationSettingsController::class)
     ->middleware('throttle:60,1,donation_settings')

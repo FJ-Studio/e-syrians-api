@@ -1,0 +1,136 @@
+# Didit webhook intake — review checkpoint 2
+
+Branch: `feat/identity-verification-webhooks`, based on `main` after API #104.
+This checkpoint records provider observations, **not** effective account
+verification. No profile matching, evidence ingestion, binding activation,
+badge-policy change, scheduled reconciliation, Filament or client work.
+
+## Implemented flow
+
+1. Live start atomically reserves a credit and its single attempt, using the
+   same opaque UUID as Didit's `vendor_data`. The credit recipient, not the
+   payer, owns the attempt. Consent and workflow/application context are saved.
+2. Record the create intent before any outbound POST. Persist a returned session
+   reference and encrypted URL before decision validation; a validation timeout
+   must not lose the only pointer needed for retry/erasure. The URL is returned
+   to the client only after the existing live decision validation succeeds.
+3. `POST /webhooks/didit/identity-verification` verifies the complete signed body,
+   validates its binding, and durably inserts minimal metadata into the inbox.
+4. Dispatch a job containing only the inbox row ID, then return 204. Queue
+   dispatch failure leaves the row pending and returns 503. A provider retry can
+   dispatch the same row again; duplicated jobs are harmless after processing.
+5. The worker locks user → credit → attempt → inbox, fetches the current decision
+   through the authenticated live API, revalidates its session/individual kind/
+   environment/workflow/vendor UUID, and atomically records the raw status,
+   observation timestamps, status history and processed marker.
+
+The worker does **not** use the webhook's announced status as its decision. It
+does not write extracted claims, matching fields, user profile fields, bindings,
+credit statuses or financial ledger events. Its only credit update is attaching
+a confirmed session/validated URL to a still-creating reservation after an
+uncertain create. It never restores a refunded credit or grants a badge.
+
+## Security and delivery contract
+
+The implementation follows Didit's [webhook signing/event contract](https://docs.didit.me/integration/webhooks)
+and [authenticated decision API](https://docs.didit.me/sessions-api/retrieve-session):
+
+- Prefer HMAC-SHA256 `X-Signature-V2`, preserving Unicode, JSON objects and array
+  order with recursively string-sorted keys. Raw-byte `X-Signature` is a fallback.
+  The matching `-Previous` headers support destination-secret rotation. The
+  deprecated envelope-only `X-Signature-Simple` is never accepted.
+- Require the signed integer body timestamp to match `X-Timestamp` and be within
+  five minutes. Deduplicate on stable `event_id`, not the dispatch timestamp.
+- Subscribe to `status.updated` and `data.updated`; always fetch current state.
+
+Additional application guards:
+
+- 1 MiB body limit, JSON-only parsing with bounded depth, per-IP route throttling,
+  server-side feature flag, expected live application, pinned attempt workflow,
+  individual-session kind, and session/opaque attempt correlation.
+- No email-based lookup, account creation, cross-account session adoption, or
+  fallback from sandbox into live. Unknown/deleted attempts and console test
+  deliveries are ignored. Signed malformed/incorrectly bound events are rejected.
+- A session not yet attached may be recovered only for an existing create
+  reservation, and only after authenticated decision validation. A reference
+  already attached to the attempt/credit cannot be replaced.
+- Duplicate IDs with conflicting immutable metadata return 409. Strictly older
+  event record-update times are ignored. Equal-time events still fetch current
+  state. Fetch + apply are serialized by account locks, not arrival order.
+- Request payloads, files, headers and URL query strings for this route are
+  stripped from Nightwatch's telemetry copy, without mutating signed raw bytes.
+  Inbox rows contain no raw body, decision, photos, credentials or identity
+  claims. Failed jobs record only controlled error codes and the inbox ID.
+
+`provider_updated_at` is the triggering event's record-update watermark, not a
+provider revision inferred from session creation time. Unknown future provider
+statuses are stored verbatim but do not authorize anything. A transient error,
+404 or binding mismatch during observation is retried, not converted into a
+decline. Five job attempts use 30/60/300/900-second backoff; exhaustion leaves a
+pending inbox record and a failed job for operator review/retry.
+
+## Uncertain session creation
+
+Didit's create documentation does not promise idempotency for repeated
+`vendor_data`. After a timed-out or ambiguous POST, another start returns
+`identity_verification_session_confirmation_pending` rather than POSTing again.
+A valid correlated webhook can recover the session and its safe `session_url`;
+the user's next start revalidates it without creating another session.
+
+If no webhook arrives (or the process stops after reserving intent but before
+POST), the reservation needs operator investigation in Didit. Do not clear the
+marker blindly or sell another credit as a recovery mechanism. No automatic
+session-search/reconciliation or operational UI is added in this checkpoint.
+
+## Account deletion
+
+Permanent deletion erases the distinct union of legacy credit session references
+and attempt references. Inbox-only candidates are also covered, but authenticated
+decision lookup must first confirm ownership before DELETE. A provider 404 for
+such a candidate means it is already gone; outages/mismatches retain all local
+pointers and the account for investigation/retry. New inbox records cascade with
+their account/attempt. A delayed job cannot recreate them after deletion.
+
+## Configuration and rollout — not performed
+
+New server-only placeholders in `.env.example`:
+
+```dotenv
+DIDIT_LIVE_APPLICATION_ID=""
+DIDIT_WEBHOOKS_ENABLED=false
+DIDIT_WEBHOOK_SECRET=""
+```
+
+Existing `DIDIT_LIVE_API_KEY` / `DIDIT_LIVE_WORKFLOW_ID` remain server-only and
+separate from sandbox. No credentials or ignored `.env` values are changed.
+
+After review, an authorized rollout must apply the migration, install the
+destination-specific signing secret/application ID, use a durable queue
+connection (database/Redis/SQS/Beanstalkd, not sync/null), and run its worker.
+Keep this endpoint on the queue the deployment actually consumes; this change
+uses the existing connection/default queue rather than adding a Horizon queue.
+Register only the two supported events and enable the flag after those checks.
+
+Stopping new verification sales does not stop already-authorized observations;
+the webhook flag is independent. This checkpoint changes live session
+bookkeeping when deployed, but does not switch badges to the new model. Existing
+approvals are not backfilled. Treat existing checks without a matching attempt
+as a separate migration/reconciliation review, not evidence to invent locally.
+
+Monitor pending inbox/failed-job records. Retry failed jobs using the existing
+queue tooling after resolving their cause; dispatch-failure inbox records can be
+explicitly requeued by an operator with `ProcessDiditWebhook` and their row ID.
+No automatic scheduled catch-up or production registration is performed here.
+
+## Tests and next checkpoint
+
+Regression tests cover raw/V2 signatures, Unicode/empty-map canonicalization,
+rotation, timestamp replay, payload limits, binding checks, durable dispatch,
+duplicate/out-of-order events, current decision validation, retry/rollback,
+status-only data corrections, uncertain-create recovery, erasure and late jobs,
+payment reversal and unchanged badges, and telemetry redaction. Provider calls
+use synthetic fixtures; no real documents or purchases.
+
+Next: review this checkpoint before revocation/expiry enforcement, scheduled
+reconciliation, identity matching or client presentation. No merge, deployment,
+console mutation or build is part of this work.
