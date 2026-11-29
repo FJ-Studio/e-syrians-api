@@ -19,10 +19,44 @@ badge-policy change, scheduled reconciliation, Filament or client work.
 4. Dispatch a job containing only the inbox row ID, then return 204. Queue
    dispatch failure leaves the row pending and returns 503. A provider retry can
    dispatch the same row again; duplicated jobs are harmless after processing.
-5. The worker locks user → credit → attempt → inbox, fetches the current decision
+5. The worker delegates to `IdentityVerificationDecisionSync`, which locks
+   user → credit → attempt → inbox and fetches the current decision
    through the authenticated live API, revalidates its session/individual kind/
    environment/workflow/vendor UUID, and atomically records the raw status,
    observation timestamps, status history and processed marker.
+
+## Shared decision sync — revocation/expiry checkpoint 1
+
+`IdentityVerificationDecisionSync::sync()` is the single authenticated fetch/apply
+path for webhook processing, live manual refresh of tracked attempts, and a future
+reconciliation caller. It returns the raw status or null for an ignored attempt or
+event. There is **no scheduler or reconciliation command in this checkpoint**.
+
+- Fetch and apply run under the same account/credit/attempt locks. The event's
+  processed marker and any recovered create reference commit with the attempt
+  and history; failures roll back the entire observation.
+- Repeated checks refresh `last_synced_at`, but append history only when the raw
+  status changes (or to seed a status-only record with no history). First approval
+  time is retained across withdrawal/reapproval. Inbox metadata still records
+  each individual delivery, including no-change `data.updated` events.
+- Only signed webhook record-update timestamps advance `provider_updated_at`.
+  Manual/reconciliation checks preserve that watermark and store null for the
+  history entry's provider timestamp; local observation time is not a revision.
+- Live manual refresh now observes already-decided tracked attempts as well.
+  Only the pre-existing pending/in-review wallet projection is applied, in the
+  same transaction as the observation. Approved/declined/expired/revoked credit
+  statuses are not changed by re-observation; existing badge policy is untouched.
+- Legacy credits without attempt records retain their existing manual refresh
+  behaviour. No attempt, correlation context or matching evidence is invented.
+- Provider errors and mismatched responses do not overwrite last-known state.
+  Webhook errors retain the existing controlled failure/retry behaviour. Deleted
+  or pending-deletion accounts are skipped, without removing erasure pointers.
+
+No binding activation, matching, profile writes, expiry extraction/enforcement,
+eligibility policy, financial ledger changes, schema/configuration changes,
+client/Filament changes, or automatic retries/sales are introduced. Future
+revocation/expiry enforcement must be reviewed separately: observing a withdrawn
+decision here deliberately does **not** remove an existing identity badge.
 
 The worker does **not** use the webhook's announced status as its decision. It
 does not write extracted claims, matching fields, user profile fields, bindings,
