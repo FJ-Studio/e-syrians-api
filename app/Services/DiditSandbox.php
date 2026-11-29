@@ -63,8 +63,12 @@ class DiditSandbox
     public function decision(string $session, string $attempt): string
     {
         $data = $this->decisionData($session, $attempt);
-        $status = $data['status'] ?? null;
+        return $this->creditStatus($data['status'] ?? null);
+    }
 
+    // Existing wallet projection, separate from the raw provider observation.
+    public function creditStatus(mixed $status): string
+    {
         return match (is_string($status) ? str_replace('_', ' ', strtolower($status)) : '') {
             'not started', 'in progress', 'awaiting user', 'resubmitted' => 'pending',
             'in review' => 'in_review',

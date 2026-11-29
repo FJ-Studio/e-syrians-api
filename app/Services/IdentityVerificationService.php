@@ -16,7 +16,7 @@ class IdentityVerificationService extends IdentitySandboxService
 {
     private readonly DiditLive $liveDidit;
 
-    public function __construct(DiditLive $didit)
+    public function __construct(DiditLive $didit, private readonly IdentityVerificationDecisionSync $decisions)
     {
         $this->liveDidit = $didit;
         parent::__construct($didit);
@@ -30,6 +30,32 @@ class IdentityVerificationService extends IdentitySandboxService
     public function mode(): string
     {
         return 'live';
+    }
+
+    public function refresh(User $user, string $credit): void
+    {
+        DB::transaction(function () use ($user, $credit): void {
+            $this->lockUser($user);
+            $entry = IdentityVerificationCredit::query()->where('owner_id', $user->id)->where('uuid', $credit)->lockForUpdate()->firstOrFail();
+            $attempt = IdentityVerificationAttempt::query()->where('credit_id', $entry->id)->first();
+            if ($attempt === null) {
+                // Preserve the legacy wallet flow, without inventing/backfilling
+                // an attempt or treating an email as provider correlation.
+                parent::refresh($user, $credit);
+
+                return;
+            }
+
+            // The outer transaction holds user -> credit before the shared sync
+            // locks them again. History + the existing wallet projection commit
+            // or roll back together, including a failure saving the credit.
+            $status = $this->decisions->sync($attempt->id, 'manual_refresh');
+            if ($status !== null && in_array($entry->status, ['pending', 'in_review'], true)) {
+                $this->applyDecision($entry, $this->liveDidit->creditStatus($status));
+            }
+            // Approved/declined/expired/revoked credits can be observed again,
+            // but their old badge/entitlement behaviour is unchanged here.
+        });
     }
 
     public function start(User $user, string $credit, string $locale): string
