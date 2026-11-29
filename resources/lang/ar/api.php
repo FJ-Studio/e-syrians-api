@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'deleted_user' => 'مستخدم محذوف',
     // المصادقة
     'unauthenticated' => 'غير مصادق',
     'logged_out' => 'تم تسجيل الخروج بنجاح',

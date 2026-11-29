@@ -60,16 +60,19 @@ class User extends Authenticatable implements MustVerifyEmail, FilamentUser
      * @param Builder<User> $query
      * @return Builder<User>
      */
-    protected function scopeDueForPermanentDeletion(Builder $query): Builder
+    protected function scopeDueForPermanentDeletion(Builder $query, bool $includeLegacyForPreview = false): Builder
     {
         $now = now();
+        $includeLegacy = $includeLegacyForPreview || config('e-syrians.account_deletion.legacy_sweep_enabled') === true;
 
-        return $query->withTrashed()->where(function (Builder $query) use ($now): void {
-            $query->where('deletion_scheduled_for', '<=', $now)
-                ->orWhere(function (Builder $query) use ($now): void {
+        return $query->withTrashed()->where(function (Builder $query) use ($now, $includeLegacy): void {
+            $query->where('deletion_scheduled_for', '<=', $now);
+            if ($includeLegacy) {
+                $query->orWhere(function (Builder $query) use ($now): void {
                     $query->whereNull('deletion_scheduled_for')
                         ->where('deleted_at', '<=', $now->copy()->subDays(AccountDeletionService::GRACE_DAYS));
                 });
+            }
         });
     }
 
@@ -564,6 +567,10 @@ class User extends Authenticatable implements MustVerifyEmail, FilamentUser
 
     public function isInAudience(Poll $poll): array
     {
+        if ($poll->retained_audience !== null) {
+            return $poll->matchesRetainedAudience($this) ? [true, []] : [false, ['not_in_allowed_voters']];
+        }
+
         // Reusable audience list — short-circuits every demographic
         // rule. When a poll references a saved Audience the whole
         // gate becomes "is the caller's email or national_id in the

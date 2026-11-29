@@ -297,6 +297,7 @@ it('requires consent, rejects a sandbox provider session, and stores only the co
 });
 
 it('retains the provider session reference on erasure failure and retries after the feature is disabled', function (bool $legacy): void {
+    config(['e-syrians.account_deletion.legacy_sweep_enabled' => true]);
     $user = User::factory()->create($legacy ? [
         'deleted_at' => now()->subDays(16),
     ] : ['deletion_scheduled_for' => now()->subDay()]);

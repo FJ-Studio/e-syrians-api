@@ -122,6 +122,10 @@ class PollService implements PollServiceContract
         $this->rejectLegacyAllowedVoters($data);
 
         return DB::transaction(function () use ($data, $userId) {
+            $user = User::query()->lockForUpdate()->find($userId);
+            if ($user === null || $user->hasPendingDeletion()) {
+                throw new PollVotingException('account_unavailable', 403);
+            }
             // BUG FIX (2026-06-22): `end_date` was previously
             // computed from `now()` instead of the start date, so
             // a poll created on Apr 8 with start=Apr 30 + duration=5
@@ -386,6 +390,12 @@ class PollService implements PollServiceContract
         // that the edit then soft-deletes — corrupting the option
         // totals on the poll detail screen.
         DB::transaction(function () use ($pollId, $optionIds, $userId): void {
+            // Same lock order as permanent deletion: actor, then poll. A
+            // request authenticated before deletion must not insert an orphan.
+            $user = User::query()->lockForUpdate()->find($userId);
+            if ($user === null || $user->hasPendingDeletion()) {
+                throw new PollVotingException('account_unavailable', 403);
+            }
             /** @var Poll $poll */
             $poll = UserBlock::excludeFor(Poll::whereKey($pollId), 'polls.created_by', $userId)
                 ->lockForUpdate()->firstOrFail();
@@ -404,7 +414,6 @@ class PollService implements PollServiceContract
             }
 
             // Audience eligibility check
-            $user = User::findOrFail($userId);
             [$eligible, $failures] = $user->isInAudience($poll);
             if (! $eligible) {
                 throw new PollVotingException('user_is_not_in_poll_audience', 400, $failures);
@@ -447,23 +456,34 @@ class PollService implements PollServiceContract
 
     public function react(int $pollId, string $reaction, int $userId): void
     {
-        $poll = UserBlock::excludeFor(Poll::query(), 'polls.created_by', $userId)->findOrFail($pollId);
+        DB::transaction(function () use ($pollId, $reaction, $userId): void {
+            $user = User::query()->lockForUpdate()->find($userId);
+            if ($user === null || $user->hasPendingDeletion()) {
+                throw new PollReactionException('account_unavailable', 403);
+            }
+            $poll = UserBlock::excludeFor(Poll::query(), 'polls.created_by', $userId)
+                ->lockForUpdate()->findOrFail($pollId);
 
-        if ($poll->start_date->isFuture()) {
-            throw new PollReactionException('poll_has_not_started_yet');
-        }
+            if ($poll->start_date->isFuture()) {
+                throw new PollReactionException('poll_has_not_started_yet');
+            }
 
-        if ($poll->end_date->lte(now()) || $poll->resultSnapshot()->exists()) {
-            throw new PollReactionException('poll_has_expired');
-        }
+            if ($poll->end_date->lte(now()) || $poll->resultSnapshot()->exists()) {
+                throw new PollReactionException('poll_has_expired');
+            }
 
-        // Remove previous reaction and add new one
-        $poll->reactions()->where('user_id', $userId)->delete();
+            if (! $poll->isVisibleTo($user)) {
+                throw new PollReactionException('poll_visible_to_targeted_audience_only', 403);
+            }
 
-        $poll->reactions()->create([
-            'user_id' => $userId,
-            'reaction' => $reaction,
-        ]);
+            // Remove previous reaction and add new one
+            $poll->reactions()->where('user_id', $userId)->delete();
+
+            $poll->reactions()->create([
+                'user_id' => $userId,
+                'reaction' => $reaction,
+            ]);
+        });
     }
 
     public function shouldRevealResults(Poll $poll, ?User $user): bool
@@ -489,19 +509,29 @@ class PollService implements PollServiceContract
 
     public function getOptionVoters(int $optionId, int $perPage = 20, ?int $viewer = null): LengthAwarePaginator
     {
-        $option = PollOption::findOrFail($optionId);
+        $option = PollOption::withTrashed()->findOrFail($optionId);
 
-        // Ensure the poll has voters_are_visible enabled
+        // Snapshots freeze totals, not voter visibility. This endpoint lists
+        // only surviving live voter records under the poll's original setting.
         $poll = $option->poll;
         abort_unless($poll instanceof Poll, 404);
+        // A removed option is addressable only if it belongs to the final
+        // published result. Never expose discarded draft/edit options.
+        if ($option->trashed()) {
+            $snapshot = $poll->resultSnapshot;
+            abort_if($snapshot === null || collect($snapshot->options)->doesntContain('id', $optionId), 404);
+        }
         abort_if(UserBlock::between($viewer, $poll->created_by), 404);
-        if (! $poll->voters_are_visible) {
+        abort_unless($poll->isVisibleTo($viewer === null ? null : User::find($viewer)), 403);
+        if (! $poll->canShowVoters()) {
             abort(403, 'voters_not_visible');
         }
 
         return UserBlock::excludeFor(PollVote::where('poll_option_id', $optionId), 'poll_votes.user_id', $viewer)
+            ->whereHas('user')
             ->with('user:id,uuid,name,surname,avatar')
             ->latest()
+            ->orderByDesc('id')
             ->paginate($perPage);
     }
 

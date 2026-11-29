@@ -5,16 +5,20 @@ declare(strict_types=1);
 
 namespace App\Filament\Resources\Users\Tables;
 
+use Throwable;
 use Filament\Tables\Table;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
+use Illuminate\Support\Collection;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
+use Illuminate\Support\LazyCollection;
 use Filament\Actions\RestoreBulkAction;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\TrashedFilter;
 use Filament\Actions\ForceDeleteBulkAction;
+use App\Contracts\AccountDeletionServiceContract;
 
 class UsersTable
 {
@@ -152,7 +156,16 @@ class UsersTable
             ->toolbarActions([
                 BulkActionGroup::make([
                     DeleteBulkAction::make(),
-                    ForceDeleteBulkAction::make(),
+                    ForceDeleteBulkAction::make()->using(function (ForceDeleteBulkAction $action, Collection|LazyCollection $records): void {
+                        foreach ($records as $record) {
+                            try {
+                                resolve(AccountDeletionServiceContract::class)->hardDeleteAccount($record);
+                            } catch (Throwable $exception) {
+                                $action->reportBulkProcessingFailure();
+                                report($exception);
+                            }
+                        }
+                    }),
                     RestoreBulkAction::make(),
                 ]),
             ]);

@@ -112,6 +112,7 @@ it('keeps a pending-deletion Google account on its existing grace-period workflo
 });
 
 it('allows fresh Google registration after scheduled or legacy permanent cleanup', function (bool $legacy): void {
+    config(['e-syrians.account_deletion.legacy_sweep_enabled' => true]);
     $email = 'hard-deleted-google-fixture@gmail.com';
     $user = User::factory()->create([
         'email' => $email, 'google_id' => 'fixture-subject',

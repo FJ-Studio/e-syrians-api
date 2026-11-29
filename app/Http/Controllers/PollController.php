@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use Exception;
 use Throwable;
 use App\Models\Poll;
+use App\Models\PollVote;
 use App\Models\UserBlock;
 use App\Services\ApiService;
 use Illuminate\Http\Request;
@@ -84,6 +85,8 @@ class PollController extends Controller
             );
 
             return ApiService::success(new PollResource($poll));
+        } catch (PollVotingException $e) {
+            return ApiService::error($e->getCode(), [$e->getMessage()]);
         } catch (Throwable $e) {
             Log::error('Poll creation failed', [
                 'error' => $e->getMessage(),
@@ -244,27 +247,30 @@ class PollController extends Controller
 
             $fileService = resolve(FileUploadServiceContract::class);
 
-            $data = collect($voters->items())->map(function ($vote) use ($fileService) {
-                $user = $vote->user;
-                $avatarUrl = null;
-                if ($user->avatar) {
-                    try {
-                        $avatarUrl = $fileService->temporaryUrl(
-                            $user->avatar,
-                            (int) config('e-syrians.files.avatar.ttl', 60),
-                        );
-                    } catch (Exception $e) {
-                        $avatarUrl = null;
+            // Defend against erasure between the vote query and eager loading.
+            $data = collect($voters->items())
+                ->filter(fn (PollVote $vote): bool => $vote->user !== null && ! $vote->user->trashed())
+                ->values()->map(function ($vote) use ($fileService) {
+                    $user = $vote->user;
+                    $avatarUrl = null;
+                    if ($user->avatar) {
+                        try {
+                            $avatarUrl = $fileService->temporaryUrl(
+                                $user->avatar,
+                                (int) config('e-syrians.files.avatar.ttl', 60),
+                            );
+                        } catch (Exception $e) {
+                            $avatarUrl = null;
+                        }
                     }
-                }
 
-                return [
-                    'id' => $user->uuid,
-                    'name' => $user->name,
-                    'surname' => $user->surname,
-                    'avatar' => $avatarUrl,
-                ];
-            });
+                    return [
+                        'id' => $user->uuid,
+                        'name' => $user->name,
+                        'surname' => $user->surname,
+                        'avatar' => $avatarUrl,
+                    ];
+                });
 
             return ApiService::success([
                 'data' => $data,

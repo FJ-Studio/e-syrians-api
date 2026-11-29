@@ -3,8 +3,9 @@
 ## Scope of this review
 
 This change freezes aggregate results when a poll reaches its scheduled end.
-It does not implement account-deletion retention, deleted-user placeholders,
-client UI changes, or deletion of individual ballots.
+The subsequent local API deletion-integration work preserves these snapshots
+while withdrawing deleted accounts' personal ballots. See the deletion section
+below. Client UI changes remain out of scope.
 
 The existing Close/Reopen action is a reversible soft-delete/restore operation.
 Until a separate final-close policy is approved, it remains reversible and does
@@ -46,8 +47,20 @@ GET requests do not create snapshots. Between expiry and successful scheduled
 capture, existing live result behavior remains; `results_finalized_at` is null.
 Existing audience, private-poll and result-reveal rules still apply. Snapshot
 percentages are not exposed where the current reveal policy hides percentages.
-Reaction totals, voter lists and the viewer's personal vote history remain live
-in this review; their later retention/presentation policy is separate.
+Voter visibility remains controlled by `voters_are_visible`, both before and
+after finalization. When enabled, previews and the paginated option-voter endpoint
+read surviving live ballots/users; identities are never copied into snapshots.
+Missing/deleted accounts are omitted, along with blocked users for that viewer.
+The paginated list's `total` is the current number of available voters, not the
+immutable snapshot count. A deletion can therefore shorten the list without
+changing the historical option total or percentage. An empty surviving list is
+a successful empty response, not a reason to disable the visibility setting.
+An option removed from the live table via soft deletion remains addressable for
+its voter list only if its ID is part of the final snapshot, not for a discarded
+draft/edit option. Existing authentication, audience-only, private/hidden-poll and
+blocking rules still apply. Disabled voter visibility returns `voters_not_visible`
+regardless of snapshot presence. Reactions and the viewer's own vote history
+remain live; permanent deletion withdraws that account's rows.
 
 Expired/finalized polls cannot be edited or receive new votes/reactions through
 the poll service, including if the live deadline is moved after finalization.
@@ -72,7 +85,18 @@ Once snapshots are authoritative and source ballots have been removed under a
 later retention policy, dropping this table would lose those historical results.
 Treat snapshot backups and rollback planning accordingly.
 
-Snapshots currently belong to their poll and cascade only on physical poll
-removal. Existing account-deletion code is unchanged and still removes authored
-polls. Consequently, this first step alone is not the completed deletion policy;
-preservation of historical polls during account deletion remains a later review.
+## Account-deletion integration
+
+Snapshots belong to their poll and cascade only on physical poll removal.
+Permanent account deletion retains authored polls/options and nulls authorship
+instead of removing the polls. Final snapshots remain unchanged. Active polls
+continue to their existing end; deleted accounts' votes are withdrawn and other
+ballots remain. Only the normal lifecycle finalizer captures results, not deletion.
+If an expired ballot awaits finalization, deletion defers before provider erasure
+and retries after lifecycle capture.
+
+The additional nullable-authorship/access-rule migration neither captures results
+nor executes cleanup. Saved-list restrictions survive creator deletion as hidden
+typed access-rule hashes. Private/hidden and reveal rules still apply. See
+`docs/apple-account-deletion.md` for details and outstanding external-data retention
+and client rollout considerations. No production operation is part of this review.

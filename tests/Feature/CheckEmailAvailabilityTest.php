@@ -51,6 +51,7 @@ it('returns available=false for an email that is already registered', function (
 });
 
 it('reserves a soft-deleted email until permanent cleanup succeeds', function (): void {
+    config(['e-syrians.account_deletion.legacy_sweep_enabled' => true]);
     $user = User::factory()->create(['email' => 'deleted-email@gmail.com', 'deleted_at' => now()->subDays(16)]);
 
     $this->postJson(route('users.check_email_availability'), ['email' => $user->email])
