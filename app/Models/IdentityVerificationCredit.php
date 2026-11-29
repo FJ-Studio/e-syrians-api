@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /** @property ?Carbon $consented_at */
 class IdentityVerificationCredit extends IdentitySandboxCredit
@@ -21,5 +22,11 @@ class IdentityVerificationCredit extends IdentitySandboxCredit
     public function isTransferableSource(): bool
     {
         return $this->source === self::SOURCE_PURCHASE;
+    }
+
+    /** @return HasOne<IdentityVerificationAttempt, $this> */
+    public function attempt(): HasOne
+    {
+        return $this->hasOne(IdentityVerificationAttempt::class, 'credit_id');
     }
 }
