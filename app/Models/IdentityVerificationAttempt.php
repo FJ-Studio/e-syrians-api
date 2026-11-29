@@ -1,0 +1,105 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use LogicException;
+use Illuminate\Support\Str;
+use Illuminate\Support\Carbon;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * @property int $id
+ * @property string $uuid
+ * @property int $user_id
+ * @property int $credit_id
+ * @property string $provider
+ * @property string $environment
+ * @property ?string $provider_session_id
+ * @property ?string $workflow_id
+ * @property ?string $application_id
+ * @property ?string $provider_status
+ * @property ?Carbon $consented_at
+ * @property ?Carbon $provider_updated_at
+ * @property ?Carbon $last_synced_at
+ * @property ?Carbon $approved_at
+ * @property ?Carbon $provider_expires_at
+ * @property ?Carbon $document_expires_on
+ * @property ?array<array-key, mixed> $verified_identity
+ */
+class IdentityVerificationAttempt extends Model
+{
+    protected $guarded = ['id'];
+
+    // Explicit allowlist also excludes private data when relations are eager-loaded.
+    protected $visible = ['provider_status', 'provider_updated_at', 'last_synced_at', 'approved_at', 'provider_expires_at', 'document_expires_on', 'created_at', 'updated_at'];
+
+    protected $attributes = ['provider' => 'didit', 'environment' => 'live'];
+
+    protected function casts(): array
+    {
+        return [
+            'consented_at' => 'datetime',
+            'provider_updated_at' => 'datetime',
+            'last_synced_at' => 'datetime',
+            'approved_at' => 'datetime',
+            'provider_expires_at' => 'datetime',
+            'document_expires_on' => 'date',
+            'verified_identity' => 'encrypted:array',
+        ];
+    }
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $attempt): void {
+            $attempt->uuid ??= (string) Str::uuid();
+        });
+
+        static::saving(function (self $attempt): void {
+            if ($attempt->provider !== 'didit' || $attempt->environment !== 'live') {
+                throw new LogicException('Live verification attempts require Didit live sessions.');
+            }
+
+            if (! $attempt->exists || $attempt->isDirty(['user_id', 'credit_id'])) {
+                $credit = IdentityVerificationCredit::query()->find($attempt->credit_id);
+                if ($credit === null || $credit->owner_id !== $attempt->user_id) {
+                    throw new LogicException('The verification credit must belong to the attempt account.');
+                }
+            }
+
+            foreach (['uuid', 'user_id', 'credit_id', 'provider', 'environment', 'provider_session_id', 'workflow_id', 'application_id'] as $field) {
+                if ($attempt->exists && $attempt->getRawOriginal($field) !== null && $attempt->isDirty($field)) {
+                    throw new LogicException('Verification attempt ownership and provider references cannot be reassigned.');
+                }
+            }
+
+            // Only the minimal claims reserved for matching, never a complete provider report.
+            $identity = $attempt->verified_identity;
+            if ($identity !== null && (array_diff(array_keys($identity), ['given_names', 'family_name', 'birth_date']) !== []
+                || array_any($identity, static fn (mixed $value): bool => $value !== null && ! is_string($value)))) {
+                throw new LogicException('Only minimal verified identity claims may be stored.');
+            }
+        });
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    /** @return BelongsTo<IdentityVerificationCredit, $this> */
+    public function credit(): BelongsTo
+    {
+        return $this->belongsTo(IdentityVerificationCredit::class);
+    }
+
+    /** @return HasMany<IdentityVerificationStatusChange, $this> */
+    public function statusChanges(): HasMany
+    {
+        return $this->hasMany(IdentityVerificationStatusChange::class, 'attempt_id')->oldest('observed_at')->orderBy('id');
+    }
+}

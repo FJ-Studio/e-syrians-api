@@ -20,6 +20,7 @@ use App\Contracts\AudienceServiceContract;
 use Filament\Models\Contracts\FilamentUser;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -445,6 +446,18 @@ class User extends Authenticatable implements MustVerifyEmail, FilamentUser
         return $this->hasMany(IdentityVerificationCredit::class, 'owner_id')
             ->where('status', 'approved')
             ->whereNotNull('provider_session_id');
+    }
+
+    /** @return HasMany<IdentityVerificationAttempt, $this> */
+    public function identityVerificationAttempts(): HasMany
+    {
+        return $this->hasMany(IdentityVerificationAttempt::class);
+    }
+
+    /** @return HasOne<IdentityVerificationBinding, $this> */
+    public function identityVerificationBinding(): HasOne
+    {
+        return $this->hasOne(IdentityVerificationBinding::class);
     }
 
     /**
