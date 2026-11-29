@@ -23,6 +23,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property ?string $application_id
  * @property ?string $provider_status
  * @property ?Carbon $consented_at
+ * @property ?Carbon $session_creation_started_at
  * @property ?Carbon $provider_updated_at
  * @property ?Carbon $last_synced_at
  * @property ?Carbon $approved_at
@@ -43,6 +44,7 @@ class IdentityVerificationAttempt extends Model
     {
         return [
             'consented_at' => 'datetime',
+            'session_creation_started_at' => 'datetime',
             'provider_updated_at' => 'datetime',
             'last_synced_at' => 'datetime',
             'approved_at' => 'datetime',

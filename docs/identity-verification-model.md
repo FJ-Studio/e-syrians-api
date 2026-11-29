@@ -1,5 +1,10 @@
 # Identity verification model — review checkpoint 1
 
+This document records the boundary of API #104. The follow-up
+[webhook checkpoint](identity-verification-webhooks.md) wires live attempt/session
+bookkeeping and observation recording; its current behavior and review gates
+are documented there. The inert-table statements below describe checkpoint 1.
+
 This is an additive API persistence foundation. It does **not** enable Didit
 webhooks, decision syncing, profile matching, new endpoints, a badge-policy
 change, a backfill, or Filament/client changes. Existing credit/session handling

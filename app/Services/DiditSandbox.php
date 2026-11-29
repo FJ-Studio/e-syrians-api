@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use Illuminate\Support\Str;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\ConnectionException;
@@ -31,7 +32,9 @@ class DiditSandbox
             abort(502, 'identity_sandbox_provider_unreachable');
         }
 
-        abort_unless($response->successful(), 502, 'identity_sandbox_provider_start_failed');
+        if (! $response->successful()) {
+            $this->rejectCreate($response);
+        }
 
         $id = $response->json('session_id');
         $url = $response->json('url');
@@ -52,23 +55,15 @@ class DiditSandbox
         return ['id' => $id, 'url' => $url];
     }
 
+    protected function rejectCreate(Response $response): never
+    {
+        abort(502, 'identity_sandbox_provider_start_failed');
+    }
+
     public function decision(string $session, string $attempt): string
     {
-        try {
-            $response = $this->client()->get("session/{$session}/decision/");
-        } catch (ConnectionException) {
-            abort(502, 'identity_sandbox_provider_unreachable');
-        }
-
-        abort_unless(
-            $response->successful() && $response->json('session_id') === $session
-            && $this->matches($response->json('session_kind'), $response->json('workflow_id'), $response->json('vendor_data'), $attempt)
-            && $this->acceptsEnvironment($response->json('environment')),
-            502,
-            'identity_sandbox_provider_session_invalid'
-        );
-
-        $status = $response->json('status');
+        $data = $this->decisionData($session, $attempt);
+        $status = $data['status'] ?? null;
 
         return match (is_string($status) ? str_replace('_', ' ', strtolower($status)) : '') {
             'not started', 'in progress', 'awaiting user', 'resubmitted' => 'pending',
@@ -78,6 +73,37 @@ class DiditSandbox
             'expired', 'kyc expired', 'abandoned' => 'available',
             default => abort(502, 'identity_sandbox_provider_status_unknown'),
         };
+    }
+
+    /** @return array<string, mixed> */
+    protected function decisionData(string $session, string $attempt, ?string $workflow = null): array
+    {
+        return $this->validateDecision($this->requestDecision($session), $session, $attempt, $workflow);
+    }
+
+    protected function requestDecision(string $session): Response
+    {
+        try {
+            return $this->client()->get("session/{$session}/decision/");
+        } catch (ConnectionException) {
+            abort(502, 'identity_sandbox_provider_unreachable');
+        }
+    }
+
+    /** @return array<string, mixed> */
+    protected function validateDecision(Response $response, string $session, string $attempt, ?string $workflow = null): array
+    {
+        abort_unless(
+            $response->successful() && $response->json('session_id') === $session
+            && $response->json('session_kind') === 'user'
+            && $response->json('workflow_id') === ($workflow ?? $this->workflow())
+            && $response->json('vendor_data') === $attempt
+            && $this->acceptsEnvironment($response->json('environment')),
+            502,
+            'identity_sandbox_provider_session_invalid'
+        );
+
+        return $response->json();
     }
 
     protected function workflow(): mixed

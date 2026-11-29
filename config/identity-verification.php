@@ -7,6 +7,10 @@ return [
     'didit' => [
         'key' => env('DIDIT_LIVE_API_KEY'),
         'workflow' => env('DIDIT_LIVE_WORKFLOW_ID'),
+        'application_id' => env('DIDIT_LIVE_APPLICATION_ID'),
+        'webhooks_enabled' => env('DIDIT_WEBHOOKS_ENABLED', false),
+        'webhook_secret' => env('DIDIT_WEBHOOK_SECRET'),
+        'webhook_rate_limit' => (int) env('DIDIT_WEBHOOK_RATE_LIMIT', 1200),
     ],
     'stripe' => [
         'enabled' => env('IDENTITY_STRIPE_CHECKOUT_ENABLED', false),
