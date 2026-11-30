@@ -1,9 +1,10 @@
 # Didit webhook intake — review checkpoint 2
 
-Branch: `feat/identity-verification-webhooks`, based on `main` after API #104.
-This checkpoint records provider observations, **not** effective account
-verification. No profile matching, evidence ingestion, binding activation,
-badge-policy change, scheduled reconciliation, Filament or client work.
+The original intake checkpoint was based on `main` after API #104. Follow-up
+shared-sync, lifecycle-metadata and disabled reconciliation checkpoints are
+described below. They record provider observations, **not** effective account
+verification. No profile matching, identity-claim ingestion, binding activation,
+badge-policy change, production activation, Filament or client work.
 
 ## Implemented flow
 
@@ -120,6 +121,91 @@ entitlements, community permissions, clients and Filament are untouched. The
 pre-existing pending/in-review manual wallet projection is unchanged. No
 scheduler, new session, automatic retry, purchase or provider mutation is added.
 
+## Reconciliation and inbox recovery — checkpoint 3 (disabled by default)
+
+`identity:reconcile-verifications` is registered every minute with
+`withoutOverlapping()`. The command and jobs both require
+`DIDIT_RECONCILIATION_ENABLED=true`; the template and local non-secret flag remain
+**false**. Disabled execution does not query reconciliation columns, lease rows,
+queue jobs or call Didit. No application migration, worker/scheduler execution,
+production configuration, or activation is performed in this checkpoint.
+
+The dispatcher leases at most 50 due attempts per invocation and queues
+`ReconcileIdentityVerification` jobs containing only the local attempt ID and a
+random lease token. It performs no provider requests inline. Durable database
+leases default to five minutes; compare-and-set acquisition and worker token/
+expiry checks protect duplicated sweeps, stale jobs, crashes and queue backlog.
+The worker rechecks active-account status, eligibility and freshness under the
+same user → credit → attempt lock order before calling the shared observer.
+
+Starting cadences, configurable in `config/identity-verification.php`:
+
+- Unfinished/in-review or unobserved checks: five minutes.
+- Current approved checks: hourly.
+- Other potentially reversible decisions: daily. An unopened-link `Expired`
+  session is not polled indefinitely, but its stalled inbox can still be drained.
+- Poll only the newest started attempt, the most recently historically approved
+  attempt, and any already-selected binding. These are read-only selection
+  criteria, not binding changes. Superseded history is not repeatedly polled;
+  stalled callbacks for it can still be processed independently.
+
+Each job performs at most one authenticated decision GET. It recovers an inbox
+event pending for 30 minutes, or a known queue-dispatch failure after one minute,
+before ordinary polling. This avoids racing normal webhook retry backoff. Older
+event watermarks are ignored by the shared observer. An inbox-only reference can
+recover an uncertain create only after authenticated ownership validation; no
+session search, new session POST, credit, purchase or refund is created. Accounts
+pending deletion or already deleted are skipped, retaining their erasure pointers.
+
+Successful observations atomically schedule the next check, reset failure state,
+and invalidate queued reconciliation leases. This also applies to manual refresh
+and normal webhook success when the reconciliation flag is enabled, preventing
+stale queued work or late failure callbacks from overriding a newer success.
+Observation/history/inbox completion remains atomic; failures retain the last
+confirmed provider decision and metadata. No financial/badge projection is added.
+
+All live decision GET entry points share `DiditDecisionBudget` when enabled,
+including manual refresh, webhooks and reconciliation. The starting budget is
+120/minute (clamped below the provider's generic ceiling), protected by a cache
+lock and scoped to a non-reversible credential fingerprint. Provider 429 responses
+establish a global pause using numeric `Retry-After` (safe fallback 60 seconds).
+A later shorter pause cannot truncate it. Background work defers with jitter
+without misclassifying the account or consuming an observation-failure retry.
+This follows Didit's [rate-limit/backfill guidance](https://docs.didit.me/integration/rate-limiting).
+These guards affect decision GETs only; existing create/refund retry semantics
+are unchanged, and with the new flag off existing request behaviour is unchanged.
+
+Preflight requires live provider configuration, a durable queue (not sync/null),
+and a shared cache/limiter store. Redis is supported; a database cache must use
+an explicitly independent connection for both counters and locks, not the account
+transaction's default connection. Otherwise budget increments and 429 pauses
+could roll back with a failed observation. In-memory cache is allowed only in
+automated tests. Verify all nodes share the same configured cache, queues are
+consumed, worker visibility/retry settings exceed the 60-second job timeout,
+and both checkpoint migrations are applied before an authorized activation.
+
+Operational attempt fields are private: next due time, lease token/expiry,
+consecutive failure count and controlled last-error code. Queue/decision/worker
+failures release the lease and use exponential backoff with jitter, capped at
+one hour. After five consecutive failures the attempt is paused with
+`retries_exhausted` rather than endlessly resubmitted. A successful authenticated
+manual/webhook observation re-arms it. Operators must investigate paused attempts
+and failed jobs before explicitly retrying/resetting operational state; no
+automatic mass reset or operational UI is introduced. Delayed failure callbacks
+cannot modify a replaced/cleared lease. Raw exceptions/reports are not persisted.
+
+`--dry-run` counts due work only after the flag and preflight checks pass; it does
+not lease, dispatch, or call Didit. This is not a legacy-credit backfill: credits
+without attempt records and uncertain creates without any session/inbox reference
+still require separately reviewed investigation. Migration rollback removes only
+operational fields/index; disable and drain workers before any later rollback.
+
+Matching, account/badge eligibility enforcement, client changes and production
+activation remain separate review checkpoints. Regression tests cover disabled
+gates, cadence/selection, bounded dispatch, lease replay/recovery, inbox catch-up,
+rollback, shared budget/429 pauses, independent-cache transaction behaviour,
+deletion guards, unchanged badges/entitlements, and migration upgrade/rollback.
+
 The worker does **not** use the webhook's announced status as its decision. It
 does not write extracted claims, matching fields, user profile fields, bindings,
 credit statuses or financial ledger events. It retains only the lifecycle
@@ -195,8 +281,9 @@ or restore a concurrently revoked credit. No automatic outbound retry is added.
 
 If no webhook arrives (or the process stops after reserving intent but before
 POST), the reservation needs operator investigation in Didit. Do not clear the
-marker blindly or sell another credit as a recovery mechanism. No automatic
-session-search/reconciliation or operational UI is added in this checkpoint.
+marker blindly or sell another credit as a recovery mechanism. Checkpoint 3 can
+reconcile known session/inbox references when enabled, but adds no automatic
+search for unreferenced sessions, session creation, or operational UI.
 
 ## Account deletion
 
@@ -237,7 +324,8 @@ as a separate migration/reconciliation review, not evidence to invent locally.
 Monitor pending inbox/failed-job records. Retry failed jobs using the existing
 queue tooling after resolving their cause; dispatch-failure inbox records can be
 explicitly requeued by an operator with `ProcessDiditWebhook` and their row ID.
-No automatic scheduled catch-up or production registration is performed here.
+Checkpoint 3 adds disabled-by-default scheduled catch-up as described above;
+neither runtime catch-up nor production destination registration is performed here.
 
 ## Tests and next checkpoint
 
@@ -248,6 +336,6 @@ status-only data corrections, uncertain-create recovery, erasure and late jobs,
 payment reversal and unchanged badges, and telemetry redaction. Provider calls
 use synthetic fixtures; no real documents or purchases.
 
-Next: review this checkpoint before revocation/expiry enforcement, scheduled
-reconciliation, identity matching or client presentation. No merge, deployment,
+Next: review checkpoint 3 before any activation, account-level revocation/expiry
+enforcement, identity matching or client presentation. No merge, deployment,
 console mutation or build is part of this work.
