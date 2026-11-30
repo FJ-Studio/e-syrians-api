@@ -63,8 +63,8 @@ class DiditLive extends DiditSandbox
         parent::rejectCreate($response);
     }
 
-    /** @return array{status: string, url: ?string} */
-    public function observation(string $session, string $attempt, string $workflow): array
+    /** @return array{status: string, url: ?string, metadata: array<string, mixed>} */
+    public function observation(string $session, string $attempt, string $workflow, ?string $documentNode = null): array
     {
         $data = $this->decisionData($session, $attempt, $workflow);
         $status = $data['status'] ?? null;
@@ -77,8 +77,9 @@ class DiditLive extends DiditSandbox
             && ! isset($parts['user']) && ! isset($parts['pass']) && ! isset($parts['port'])
             && filter_var($url, FILTER_VALIDATE_URL) !== false;
 
-        // Discard all extracted claims, photos, feature reports and metadata.
-        return ['status' => $status, 'url' => $safeUrl ? $url : null];
+        // Discard claims/photos/reports; retain only allowlisted lifecycle dates.
+        return ['status' => $status, 'url' => $safeUrl ? $url : null,
+            'metadata' => DiditDecisionMetadata::extract($data, $documentNode)];
     }
 
     public function erase(string $session): void

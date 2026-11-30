@@ -66,10 +66,10 @@ class IdentityVerificationDecisionSync
                 return null;
             }
 
-            $observation = $this->didit->observation($session, $attempt->uuid, $attempt->workflow_id);
-            $changed = $attempt->provider_status !== $observation['status'];
+            $observation = $this->didit->observation($session, $attempt->uuid, $attempt->workflow_id, $attempt->document_expiry_node_id);
             $observedAt = now();
             $attempt->forceFill([
+                ...$observation['metadata'],
                 'provider_session_id' => $session,
                 'application_id' => $attempt->application_id ?? $event?->application_id,
                 'provider_status' => $observation['status'],
@@ -78,18 +78,22 @@ class IdentityVerificationDecisionSync
                 'provider_updated_at' => $event->provider_updated_at ?? $attempt->provider_updated_at,
                 'last_synced_at' => $observedAt,
                 'approved_at' => $attempt->approved_at ?? ($observation['status'] === 'Approved' ? $observedAt : null),
-            ])->save();
+            ]);
+            $changed = $attempt->isDirty(['provider_status', ...array_keys($observation['metadata'])]);
+            $attempt->save();
 
             // Recover uncertain creation only from the authenticated session.
             // This never changes a credit's status, owner or financial ledger.
             if ($credit->status === 'creating' && $credit->provider_session_id === null) {
                 $credit->forceFill(['provider_session_id' => $session, 'provider_url' => $observation['url']])->save();
             }
-            // Seed history for older status-only records, then append only real
-            // transitions. Repeated successful checks still refresh freshness.
+            // Metadata corrections are auditable even without a status change.
+            // Repeated identical observations still only refresh freshness.
             if ($changed || ! $attempt->statusChanges()->exists()) {
                 $attempt->statusChanges()->create([
+                    ...$observation['metadata'],
                     'provider_status' => $observation['status'], 'source' => $source,
+                    'provider_decision' => $attempt->providerDecision(),
                     'provider_updated_at' => $event?->provider_updated_at, 'observed_at' => $observedAt,
                 ]);
             }
