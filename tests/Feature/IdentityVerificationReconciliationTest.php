@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Models\User;
 use Illuminate\Support\Str;
+use Illuminate\Support\Sleep;
 use App\Models\DiditWebhookEvent;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
@@ -347,6 +348,68 @@ it('fails closed if the shared budget lock is busy and never shortens a provider
     }
     Http::assertNothingSent();
 });
+
+it('persists a global provider pause after budget-lock contention without shortening an earlier pause', function (int $previous): void {
+    $budget = resolve(DiditDecisionBudget::class);
+    if ($previous > 0) {
+        $budget->defer($previous);
+    }
+    $key = 'didit-decision:'.hash('sha256', 'synthetic-live-key').':lock';
+    $holder = Cache::lock($key, 5);
+    expect($holder->get())->toBeTrue();
+    Sleep::fake();
+    $waits = 0;
+    Sleep::whenFakingSleep(function () use ($holder, &$waits): void {
+        $waits++;
+        // Another request completes its short critical section while defer waits.
+        $holder->release();
+    });
+    try {
+        $budget->defer(200);
+        expect($waits)->toBe(1);
+        try {
+            $budget->reserve();
+            $this->fail('The provider pause must be visible to every later caller.');
+        } catch (DiditDecisionDeferred $deferred) {
+            expect($deferred->retryAfter)->toBe(max(200, $previous));
+        }
+    } finally {
+        Sleep::fake(false);
+        $holder->release();
+    }
+    Http::assertNothingSent();
+})->with([0, 300]);
+
+it('preserves Retry-After and the API envelope for start and refresh deferrals', function (string $action, bool $providerLimited): void {
+    $attempt = reconciliationAttempt('Not Started');
+    if ($action === 'start') {
+        $attempt->credit->forceFill(['status' => 'creating', 'provider_url' => 'https://verify.didit.me/session/synthetic'])->save();
+    }
+    if ($providerLimited) {
+        reconciliationResponse($attempt, 'Approved', 429, [], ['Retry-After' => '137']);
+        $expectedDelay = '137';
+    } else {
+        config(['identity-verification.reconciliation.requests_per_minute' => 1]);
+        resolve(DiditDecisionBudget::class)->reserve();
+        $expectedDelay = '60';
+    }
+    $creditBefore = $attempt->credit->fresh()->getAttributes();
+    $this->postJson(
+        '/users/identity-verification/'.$attempt->credit->uuid.'/'.$action,
+        $action === 'start' ? ['consent' => true] : [],
+        authHeader($attempt->user)
+    )
+        ->assertStatus(503)->assertHeader('Retry-After', $expectedDelay)
+        ->assertJsonPath('success', false)
+        ->assertJsonPath('messages.0', 'identity_verification_provider_backoff')
+        ->assertJsonPath('data', null);
+    expect($attempt->fresh()->last_synced_at)->toBeNull()
+        ->and($attempt->credit->fresh()->getAttributes())->toBe($creditBefore);
+    $this->assertDatabaseCount('identity_verification_status_changes', 0);
+    Http::assertSentCount($providerLimited ? 1 : 0);
+})->with([
+    ['start', false], ['start', true], ['refresh', false], ['refresh', true],
+]);
 
 it('skips late jobs for deleted or pending-deletion users and does not recreate their records', function (string $state): void {
     $attempt = reconciliationAttempt();

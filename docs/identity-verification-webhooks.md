@@ -169,7 +169,10 @@ including manual refresh, webhooks and reconciliation. The starting budget is
 120/minute (clamped below the provider's generic ceiling), protected by a cache
 lock and scoped to a non-reversible credential fingerprint. Provider 429 responses
 establish a global pause using numeric `Retry-After` (safe fallback 60 seconds).
-A later shorter pause cannot truncate it. Background work defers with jitter
+A bounded lock wait preserves the pause through ordinary budget-lock contention;
+a later shorter pause cannot truncate it. JSON start/refresh deferrals retain
+the API error envelope and forward `Retry-After` to the caller.
+Background work defers with jitter
 without misclassifying the account or consuming an observation-failure retry.
 This follows Didit's [rate-limit/backfill guidance](https://docs.didit.me/integration/rate-limiting).
 These guards affect decision GETs only; existing create/refund retry semantics

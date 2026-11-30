@@ -63,16 +63,15 @@ class DiditDecisionBudget
 
     public function defer(int $seconds): void
     {
+        // Reserve callers hold this lock only around cache operations. Wait a
+        // bounded interval beyond its five-second lease rather than dropping a
+        // provider pause simply because another caller is updating its budget.
         // A shorter later response must not truncate an existing provider pause.
         $lock = Cache::lock($this->key().':lock', 5);
-        if ($lock->get(function () use ($seconds): bool {
+        $lock->block(6, function () use ($seconds): void {
             $until = max((int) Cache::get($this->key().':blocked', 0), now()->timestamp + $seconds);
             Cache::put($this->key().':blocked', $until, max(1, $until - now()->timestamp));
-
-            return true;
-        }) !== true) {
-            throw new DiditDecisionDeferred($seconds);
-        }
+        });
     }
 
     private function key(): string

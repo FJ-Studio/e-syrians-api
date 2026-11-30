@@ -7,8 +7,15 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Database\Schema\Blueprint;
 
 it('adds inert reconciliation state without changing provider observations and rolls back safely', function (): void {
+    $configuration = config('database.connections.'.config('database.default'));
+    if (($configuration['driver'] ?? null) === 'sqlite') {
+        // Named indexes are database-global in SQLite. A table prefix alone
+        // cannot isolate DDL when CI runs against a file-backed application DB.
+        $configuration['database'] = ':memory:';
+        $configuration['url'] = null;
+    }
     $connection = DB::build([
-        ...config('database.connections.'.config('database.default')),
+        ...$configuration,
         'prefix' => 'idv_reconcile_'.bin2hex(random_bytes(4)).'_',
     ]);
     $original = Schema::getFacadeRoot();
@@ -32,7 +39,8 @@ it('adds inert reconciliation state without changing provider observations and r
         ]);
         $migration->down();
         expect($connection->table('identity_verification_attempts')->first()->provider_status)->toBe('Approved')
-            ->and(Schema::hasColumn('identity_verification_attempts', 'reconciliation_due_at'))->toBeFalse();
+            ->and(Schema::hasColumn('identity_verification_attempts', 'reconciliation_due_at'))->toBeFalse()
+            ->and($original->hasIndex('identity_verification_attempts', 'idv_reconciliation_due'))->toBeTrue();
         $migration->up();
         expect($connection->table('identity_verification_attempts')->first()->reconciliation_due_at)->toBeNull();
     } finally {
