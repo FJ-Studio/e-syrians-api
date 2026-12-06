@@ -93,6 +93,8 @@ class PollService implements PollServiceContract
             ->orderByRaw('(ups_count - downs_count) DESC')
             ->paginate(50);
 
+        resolve(IdentityVerificationStatus::class)->preload($polls->getCollection()->pluck('user')->filter());
+
         return [
             'polls' => $polls,
             'audience_only_count' => $audienceOnlyCount,

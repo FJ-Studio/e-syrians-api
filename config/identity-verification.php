@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 return [
     'enabled' => env('IDENTITY_VERIFICATION_ENABLED', false),
+    'enforcement' => [
+        'enabled' => env('IDENTITY_VERIFICATION_ENFORCEMENT_ENABLED', false),
+    ],
     'reconciliation' => [
         'enabled' => env('DIDIT_RECONCILIATION_ENABLED', false),
         'batch_size' => 50,

@@ -35,7 +35,10 @@ class FeatureRequestService implements FeatureRequestServiceContract
 
         $this->applySort($query, $sort);
 
-        return $query->paginate(self::PER_PAGE);
+        $features = $query->paginate(self::PER_PAGE);
+        resolve(IdentityVerificationStatus::class)->preload($features->getCollection()->pluck('user')->filter());
+
+        return $features;
     }
 
     public function getFeatureRequestById(int $id, ?int $userId): FeatureRequest
