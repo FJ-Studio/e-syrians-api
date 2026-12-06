@@ -64,8 +64,8 @@ class DiditLive extends DiditSandbox
         parent::rejectCreate($response);
     }
 
-    /** @return array{status: string, url: ?string, metadata: array<string, mixed>} */
-    public function observation(string $session, string $attempt, string $workflow, ?string $documentNode = null): array
+    /** @return array{status: string, url: ?string, metadata: array<string, mixed>, identity: ?array<string, mixed>} */
+    public function observation(string $session, string $attempt, string $workflow, ?string $documentNode = null, ?string $identityNode = null): array
     {
         $data = $this->decisionData($session, $attempt, $workflow);
         $status = $data['status'] ?? null;
@@ -78,9 +78,11 @@ class DiditLive extends DiditSandbox
             && ! isset($parts['user']) && ! isset($parts['pass']) && ! isset($parts['port'])
             && filter_var($url, FILTER_VALIDATE_URL) !== false;
 
-        // Discard claims/photos/reports; retain only allowlisted lifecycle dates.
+        // Discard photos/reports. Matching, when separately enabled, receives
+        // only allowlisted claims from the same authenticated decision.
         return ['status' => $status, 'url' => $safeUrl ? $url : null,
-            'metadata' => DiditDecisionMetadata::extract($data, $documentNode)];
+            'metadata' => DiditDecisionMetadata::extract($data, $documentNode),
+            'identity' => IdentityVerificationMatching::enabled() ? DiditIdentityEvidence::extract($data, $identityNode ?? $documentNode) : null];
     }
 
     public function erase(string $session): void
