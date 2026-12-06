@@ -6,6 +6,7 @@ namespace App\Services;
 
 use RuntimeException;
 use Illuminate\Http\Client\Response;
+use App\Exceptions\DiditDecisionDeferred;
 use App\Exceptions\DiditSessionCreateRejected;
 use Illuminate\Http\Client\ConnectionException;
 
@@ -94,6 +95,24 @@ class DiditLive extends DiditSandbox
         if (! $response->successful() && ! $response->notFound()) {
             throw new RuntimeException('Didit privacy erasure did not complete.');
         }
+    }
+
+    protected function requestDecision(string $session): Response
+    {
+        if (! IdentityVerificationReconciliation::enabled()) {
+            return parent::requestDecision($session);
+        }
+        $budget = resolve(DiditDecisionBudget::class);
+        $budget->reserve();
+        $response = parent::requestDecision($session);
+        if ($response->status() === 429) {
+            $header = $response->header('Retry-After');
+            $seconds = strlen($header) <= 9 && ctype_digit($header) ? max(1, (int) $header) : 60;
+            $budget->defer($seconds);
+            throw new DiditDecisionDeferred($seconds);
+        }
+
+        return $response;
     }
 
     public function eraseCandidate(string $session, string $attempt, string $workflow): void

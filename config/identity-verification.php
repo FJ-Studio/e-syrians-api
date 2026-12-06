@@ -7,6 +7,17 @@ return [
     'enforcement' => [
         'enabled' => env('IDENTITY_VERIFICATION_ENFORCEMENT_ENABLED', false),
     ],
+    'reconciliation' => [
+        'enabled' => env('DIDIT_RECONCILIATION_ENABLED', false),
+        'batch_size' => 50,
+        'pending_interval' => 300,
+        'approved_interval' => 3600,
+        'decided_interval' => 86400,
+        'lease_seconds' => 300,
+        'inbox_stale_seconds' => 1800,
+        'requests_per_minute' => 120,
+        'max_failures' => 5,
+    ],
     'didit' => [
         'key' => env('DIDIT_LIVE_API_KEY'),
         'workflow' => env('DIDIT_LIVE_WORKFLOW_ID'),

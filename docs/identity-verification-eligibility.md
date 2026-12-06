@@ -2,8 +2,9 @@
 
 Checkpoint 1 introduced a read-only policy evaluator. Checkpoint 2 adds gated
 API projections using that same policy, with enforcement disabled by default.
-It depends on the model and decision metadata through API #107; it does not
-import or enable the separate reconciliation checkpoint (#108).
+It builds on the model/decision metadata through API #107 and the reconciliation
+checkpoint merged in API #108. Both configuration sections are retained; this
+checkpoint does not enable enforcement or reconciliation.
 
 `IdentityVerificationEligibility::evaluate(User)` returns an internal array:
 `eligible`, the provider `decision` enum, a controlled `reason_code`, and the

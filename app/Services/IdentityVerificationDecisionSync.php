@@ -80,6 +80,13 @@ class IdentityVerificationDecisionSync
                 'approved_at' => $attempt->approved_at ?? ($observation['status'] === 'Approved' ? $observedAt : null),
             ]);
             $changed = $attempt->isDirty(['provider_status', ...array_keys($observation['metadata'])]);
+            if (IdentityVerificationReconciliation::enabled()) {
+                $attempt->forceFill([
+                    'reconciliation_due_at' => now()->addSeconds(IdentityVerificationReconciliation::interval($observation['status'])),
+                    'reconciliation_failures' => 0, 'reconciliation_last_error_code' => null,
+                    'reconciliation_lease_token' => null, 'reconciliation_lease_expires_at' => null,
+                ]);
+            }
             $attempt->save();
 
             // Recover uncertain creation only from the authenticated session.
