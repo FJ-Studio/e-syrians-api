@@ -5,13 +5,12 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Models\User;
-use Illuminate\Support\Facades\DB;
 use App\Models\IdentityVerificationAttempt;
 use App\Models\IdentityVerificationBinding;
 use App\Enums\IdentityVerificationMatchStatus as MatchStatus;
 use App\Enums\IdentityVerificationEvidenceStatus as EvidenceStatus;
 
-/** Private matching metadata only. Never select/activate a binding or grant a badge. */
+/** Private comparisons; the separate lifecycle orchestrates selection and state. */
 final class IdentityVerificationMatching
 {
     public function __construct(private readonly IdentityVerificationMatchPolicy $policy)
@@ -26,12 +25,7 @@ final class IdentityVerificationMatching
     /** Fail closed even if a later post-save comparison or profile audit fails. */
     public function invalidateProfile(int $userId): void
     {
-        if (self::enabled()) {
-            IdentityVerificationBinding::query()->where('user_id', $userId)->whereNotNull('matching_policy_version')->update([
-                'match_status' => MatchStatus::Unchecked->value, 'reason_code' => 'matching_profile_changed',
-                'matched_at' => null, 'profile_fingerprint' => null, 'last_evaluated_at' => null,
-            ]);
-        }
+        resolve(IdentityVerificationBindingLifecycle::class)->refreshAccount($userId, invalidate: true);
     }
 
     /**
@@ -49,8 +43,7 @@ final class IdentityVerificationMatching
         if ($binding === null) {
             return;
         }
-        $profile = ['name' => $user->getRawOriginal('name'), 'surname' => $user->getRawOriginal('surname'),
-            'birth_date' => $user->getRawOriginal('birth_date')];
+        $profile = $this->profile($user);
         $result = match ($attempt->identity_evidence_status) {
             EvidenceStatus::Available => $attempt->identity_document_node_id !== null && $attempt->verified_identity !== null
                 ? $this->policy->compare($profile, $attempt->verified_identity)
@@ -62,7 +55,7 @@ final class IdentityVerificationMatching
         };
         // Domain-separated, account-specific keyed fingerprint. Never a public
         // or brute-forceable plain hash of the names/date of birth.
-        $fingerprint = hash_hmac('sha256', 'identity-profile:v1:'.serialize([$user->id, $profile]), resolve('encrypter')->getKey());
+        $fingerprint = $this->fingerprint($user);
         $matchedAt = $result['status'] === MatchStatus::Matched
             ? ($binding->match_status === MatchStatus::Matched && $binding->profile_fingerprint === $fingerprint
                 && $binding->matching_policy_version === IdentityVerificationMatchPolicy::VERSION ? $binding->matched_at ?? now() : now())
@@ -77,19 +70,18 @@ final class IdentityVerificationMatching
     /** Recompare stored minimal evidence only; a profile save never calls Didit. */
     public function profileChanged(int $userId): void
     {
-        if (! self::enabled()) {
-            return;
-        }
-        DB::transaction(function () use ($userId): void {
-            $user = User::query()->lockForUpdate()->find($userId);
-            if ($user === null) {
-                return;
-            }
-            $attemptId = IdentityVerificationBinding::query()->where('user_id', $userId)->value('attempt_id');
-            $attempt = $attemptId === null ? null : IdentityVerificationAttempt::query()->lockForUpdate()->find($attemptId);
-            if ($attempt !== null) {
-                $this->recordSelected($user, $attempt);
-            }
-        });
+        resolve(IdentityVerificationBindingLifecycle::class)->refreshAccount($userId);
+    }
+
+    public function fingerprint(User $user): string
+    {
+        return hash_hmac('sha256', 'identity-profile:v1:'.serialize([$user->id, $this->profile($user)]), resolve('encrypter')->getKey());
+    }
+
+    /** @return array<string, mixed> */
+    private function profile(User $user): array
+    {
+        return ['name' => $user->getRawOriginal('name'), 'surname' => $user->getRawOriginal('surname'),
+            'birth_date' => $user->getRawOriginal('birth_date')];
     }
 }

@@ -24,6 +24,7 @@ use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use App\Services\IdentityVerificationBindingLifecycle;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 
@@ -117,6 +118,19 @@ class User extends Authenticatable implements MustVerifyEmail, FilamentUser
                 // sync. Invalidate before a potentially failing re-comparison.
                 $matching->invalidateProfile((int) $user->id);
                 $matching->profileChanged((int) $user->id);
+            }
+            if (IdentityVerificationMatching::enabled() && $user->wasChanged(['deletion_requested_at', 'deletion_scheduled_for'])) {
+                resolve(IdentityVerificationBindingLifecycle::class)->refreshAccount((int) $user->id, 'account_change');
+            }
+        });
+        static::deleted(function (self $user): void {
+            if (IdentityVerificationMatching::enabled() && ! $user->isForceDeleting()) {
+                resolve(IdentityVerificationBindingLifecycle::class)->refreshAccount((int) $user->id, 'account_change');
+            }
+        });
+        static::restored(function (self $user): void {
+            if (IdentityVerificationMatching::enabled()) {
+                resolve(IdentityVerificationBindingLifecycle::class)->refreshAccount((int) $user->id, 'account_change');
             }
         });
     }

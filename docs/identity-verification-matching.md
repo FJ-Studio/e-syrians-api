@@ -1,5 +1,11 @@
 # Identity verification matching — policy v1 review checkpoint
 
+This records the comparison checkpoint merged in #110. The follow-up
+[binding lifecycle checkpoint](identity-verification-binding-lifecycle.md)
+adds disabled selection and private state transitions; its current behavior
+supersedes the selection/activation boundary described below. All three rollout
+switches remain off; this is not an enabled verification rollout.
+
 This API-only checkpoint implements conservative profile comparison, not badge
 activation. `IDENTITY_VERIFICATION_MATCHING_ENABLED` defaults to **false**.
 Enforcement and reconciliation also remain disabled. No clients, routes,

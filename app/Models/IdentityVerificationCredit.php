@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Models;
 
 use Illuminate\Support\Carbon;
+use App\Services\IdentityVerificationMatching;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use App\Services\IdentityVerificationBindingLifecycle;
 
 /** @property ?Carbon $consented_at */
 class IdentityVerificationCredit extends IdentitySandboxCredit
@@ -13,6 +15,15 @@ class IdentityVerificationCredit extends IdentitySandboxCredit
     protected $table = 'identity_verification_credits';
 
     protected $hidden = ['attempt_uuid', 'provider_session_id', 'provider_url', 'granted_by_user_id', 'grant_reason', 'consented_at'];
+
+    protected static function booted(): void
+    {
+        static::updated(function (self $credit): void {
+            if (IdentityVerificationMatching::enabled() && $credit->wasChanged('status')) {
+                resolve(IdentityVerificationBindingLifecycle::class)->creditChanged((int) $credit->id);
+            }
+        });
+    }
 
     protected function casts(): array
     {
