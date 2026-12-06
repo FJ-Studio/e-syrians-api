@@ -31,6 +31,11 @@ use App\Enums\IdentityVerificationExpiryMetadataStatus;
  * @property ?Carbon $approved_at
  * @property ?Carbon $provider_expires_at
  * @property ?Carbon $document_expires_on
+ * @property ?Carbon $reconciliation_due_at
+ * @property ?string $reconciliation_lease_token
+ * @property ?Carbon $reconciliation_lease_expires_at
+ * @property int $reconciliation_failures
+ * @property ?string $reconciliation_last_error_code
  * @property ?string $document_expiry_node_id
  * @property ?IdentityVerificationExpiryMetadataStatus $provider_expiry_metadata_status
  * @property ?IdentityVerificationExpiryMetadataStatus $document_expiry_metadata_status
@@ -55,6 +60,9 @@ class IdentityVerificationAttempt extends Model
             'approved_at' => 'datetime',
             'provider_expires_at' => 'datetime',
             'document_expires_on' => 'date',
+            'reconciliation_due_at' => 'datetime',
+            'reconciliation_lease_expires_at' => 'datetime',
+            'reconciliation_failures' => 'integer',
             'provider_expiry_metadata_status' => IdentityVerificationExpiryMetadataStatus::class,
             'document_expiry_metadata_status' => IdentityVerificationExpiryMetadataStatus::class,
             'verified_identity' => 'encrypted:array',
