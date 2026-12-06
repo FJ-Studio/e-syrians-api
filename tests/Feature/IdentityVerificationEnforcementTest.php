@@ -137,7 +137,7 @@ it('updates all public author surfaces without changing community verification o
             ->assertJsonMissingPath($prefix.'.identity_verification_eligibility_exists');
     }
     $this->getJson('/users/my-polls', authHeader($user))->assertOk()
-        ->assertJsonPath('data.polls.0.user.verification_badge', 'community');
+        ->assertJsonPath('data.polls.0.user', null);
     expect($user->fresh()->getRawOriginal('verified_at'))->toBe($communityBefore)
         ->and($attempt->credit->fresh()->status)->toBe('approved');
     Cache::forget('verified_first_registrant_uuids');
@@ -371,3 +371,78 @@ it('keeps the last confirmed API status when a real refresh fails instead of tre
     $this->assertDatabaseCount('identity_verification_status_changes', 0);
     Http::assertSentCount(1);
 })->with([['Approved', true], ['Kyc Expired', false]]);
+
+it('keeps total My Polls queries bounded without serializing its owner for every row', function (bool $enabled): void {
+    config(['identity-verification.enforcement.enabled' => $enabled]);
+    $attempt = enforcementAttempt();
+    foreach (range(1, 25) as $index) {
+        Poll::forceCreate([
+            'question' => 'Synthetic owner poll '.$index, 'created_by' => $attempt->user_id,
+            'start_date' => now()->subDay(), 'end_date' => now()->addDay(), 'max_selections' => 1,
+            'reveal_results' => 'before-voting',
+        ]);
+    }
+    $headers = authHeader($attempt->user);
+    DB::enableQueryLog();
+    try {
+        DB::flushQueryLog();
+        $response = $this->getJson('/users/my-polls', $headers)->assertOk()->assertJsonCount(25, 'data.polls');
+        // Whole endpoint budget: the old repeated owner resources alone added
+        // at least 150 count queries, even when enforcement was disabled.
+        expect(count(DB::getQueryLog()))->toBeLessThanOrEqual(90);
+        foreach ($response->json('data.polls') as $poll) {
+            expect($poll['user'])->toBeNull();
+        }
+    } finally {
+        DB::disableQueryLog();
+    }
+})->with([false, true]);
+
+it('does not let an earlier approval mask a first authenticated identity expiry', function (bool $legacy): void {
+    $user = User::factory()->create(['verified_at' => null]);
+    if ($legacy) {
+        IdentityVerificationCredit::query()->forceCreate([
+            'uuid' => (string) Str::uuid(), 'owner_id' => $user->id, 'status' => 'approved',
+            'source' => IdentityVerificationCredit::SOURCE_PURCHASE, 'provider_session_id' => (string) Str::uuid(),
+        ]);
+    } else {
+        enforcementAttempt($user, attributes: ['created_at' => now()->subMonth()]);
+    }
+    $expired = enforcementAttempt($user, 'Not Started', ['approved_at' => null, 'last_synced_at' => null], 'pending');
+    $headers = authHeader($user);
+    enforcementDecision($expired, 'Kyc Expired');
+    $this->postJson('/users/identity-verification/'.$expired->credit->uuid.'/refresh', [], $headers)
+        ->assertOk()->assertJsonPath('data.account_approved', false);
+    expect($expired->fresh()->approved_at)->toBeNull();
+    $service = resolve(IdentityVerificationEligibility::class);
+    expect($service->evaluate($user)['attempt_id'])->toBe($expired->id)
+        ->and($service->evaluate($user)['reason_code'])->toBe('provider_expired');
+
+    // A later unfinished renewal or reversible provider status must not erase
+    // the known expiry and cause the old legacy/modern approval to reappear.
+    $renewal = enforcementAttempt($user, 'In Progress', ['approved_at' => null, 'last_synced_at' => null], 'pending');
+    enforcementDecision($expired, 'Resubmitted');
+    $this->postJson('/users/identity-verification/'.$expired->credit->uuid.'/refresh', [], $headers)
+        ->assertOk()->assertJsonPath('data.account_approved', false);
+    $this->getJson('/users/me', $headers)->assertOk()->assertJsonPath('data.id_verification_approved', false);
+    expect($service->evaluateMany([$user])[$user->id]['attempt_id'])->toBe($expired->id);
+
+    enforcementDecision($renewal, 'Approved');
+    $this->postJson('/users/identity-verification/'.$renewal->credit->uuid.'/refresh', [], $headers)
+        ->assertOk()->assertJsonPath('data.account_approved', true);
+    enforcementDecision($expired, 'Kyc Expired');
+    $this->postJson('/users/identity-verification/'.$expired->credit->uuid.'/refresh', [], $headers)
+        ->assertOk()->assertJsonPath('data.account_approved', true);
+    expect($service->evaluate($user)['attempt_id'])->toBe($renewal->id);
+})->with([true, false]);
+
+it('does not treat an unobserved expiry string as authenticated evidence against a legacy approval', function (): void {
+    $user = User::factory()->create(['verified_at' => null]);
+    IdentityVerificationCredit::query()->forceCreate([
+        'uuid' => (string) Str::uuid(), 'owner_id' => $user->id, 'status' => 'approved',
+        'source' => IdentityVerificationCredit::SOURCE_PURCHASE, 'provider_session_id' => (string) Str::uuid(),
+    ]);
+    enforcementAttempt($user, 'Kyc Expired', ['approved_at' => null, 'last_synced_at' => null]);
+    $this->getJson('/users/me', authHeader($user))->assertOk()->assertJsonPath('data.id_verification_approved', true);
+    expect(resolve(IdentityVerificationEligibility::class)->evaluate($user)['reason_code'])->toBe('legacy_approval_unresolved');
+});

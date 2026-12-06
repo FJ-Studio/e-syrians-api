@@ -26,8 +26,12 @@ activate bindings, update their validity, or create any records.
   longer qualifies, do not fall back to another approval. Existing local
   suspended/revoked/expired binding states veto provider eligibility; the
   evaluator cannot clear those states or activate a pending binding.
-- Without a binding, choose the newest live Didit attempt that has ever recorded
-  approval (`approved_at` is non-null), even if it is now withdrawn or expired.
+- Without a binding, choose the newest live Didit attempt that has recorded
+  approval (`approved_at` is non-null) or an authenticated identity-expiry audit
+  observation, even if it is now withdrawn, pending or expired. The first
+  observed decision may already be `Kyc Expired`; no approval timestamp is
+  invented. Retain that expiry evidence through later reversible decisions and
+  unfinished renewals so they cannot restore an older approval.
   Use stable local creation order, breaking ties by ID, not first approval time,
   provider event time or last refresh time. A delayed approval of an older
   attempt must not replace a newer established verification.
@@ -38,7 +42,9 @@ activate bindings, update their validity, or create any records.
   attempt as `legacy_approval_unresolved`, including during an unfinished
   renewal. Otherwise evaluate the newest live attempt, or return `no_attempt`.
   No legacy record is imported or rewritten. A legacy approval cannot mask an
-  established modern withdrawal. The compatibility bridge below preserves only
+  established modern withdrawal or confirmed identity expiry. An unobserved raw
+  status and unreviewed legacy-import history are not authenticated expiry
+  evidence. The compatibility bridge below preserves only
   the pre-existing display while leaving the evaluator result unresolved.
 
 ## Decision and entitlement rules
@@ -76,7 +82,10 @@ or destructive rollback. No production activation is part of this checkpoint.
 When explicitly enabled, `IdentityVerificationStatus` projects existing fields
 only: `id_verification_approved`, `verification_badge`, and wallet
 `account_approved`. This covers account/bootstrap, public profile, poll and
-feature-request authors, My Polls, and first registrants. It does not change
+feature-request authors, and first registrants. My Polls preserves its original
+null-author response: loading and serializing the owner's full resource for
+each row would add redundant aggregate queries even with enforcement off.
+It does not change
 community verification, permissions, profile matching, credits, or wallet history.
 
 The evaluator's legacy result remains `eligible=false` / unresolved. The API
@@ -88,7 +97,8 @@ the legacy transition policy separately before any activation or backfill.
 
 Single reads and lists share `evaluateMany()`. In chunks of 100 distinct IDs,
 it performs at most five queries and loads only the explicit binding's attempt,
-the newest historically approved attempt, and the newest live attempt per user.
+the newest established attempt (approval or authenticated expiry), and the newest
+live attempt per user.
 It selects minimal operational fields, not identity evidence or provider URLs.
 List readers preload only a hidden, non-dirty boolean on their response models;
 no attempt IDs, decisions or reason codes enter serialization. There is no
@@ -107,6 +117,9 @@ also run the existing authenticated manual-refresh endpoint and webhook
 processor through withdrawal, reapproval, expiry and resubmission. Duplicate and
 stale events cannot re-grant the badge; a failed provider GET preserves the last
 confirmed API result. These tests do not change the shared sync writer.
+Regression tests also cap total queries for a 25-poll My Polls page in both
+modes, and cover first-observed identity expiry without any local approval,
+subsequent unfinished renewal/resubmission, and eventual successful renewal.
 
 The local `DIDIT_RECONCILIATION_ENABLED` flag stays false. No scheduler, worker,
 live provider call, application DB migration, backfill, client/Filament change, merge,

@@ -21,6 +21,8 @@ use App\Enums\IdentityVerificationProviderDecision as Decision;
  */
 final class IdentityVerificationEligibility
 {
+    private const AUTHENTICATED_SOURCES = ['manual_refresh', 'webhook', 'reconciliation'];
+
     /** @return array{eligible: bool, decision: Decision, reason_code: string, attempt_id: ?int} */
     public function evaluate(User $user): array
     {
@@ -53,8 +55,11 @@ final class IdentityVerificationEligibility
                         ->orWhere('id', $this->latestCandidate(true))
                         ->orWhere('id', $this->latestCandidate(false));
                 })->latest()->orderByDesc('id')
-                ->get(['id', 'uuid', 'user_id', 'credit_id', 'provider_session_id', 'workflow_id',
-                    'provider_status', 'last_synced_at', 'approved_at', 'created_at']);
+                ->select(['id', 'uuid', 'user_id', 'credit_id', 'provider_session_id', 'workflow_id',
+                    'provider_status', 'last_synced_at', 'approved_at', 'created_at'])
+                ->withExists(['statusChanges as identity_expiry_observed' => static fn (Builder $query): Builder =>
+                    $query->where('provider_decision', Decision::Expired->value)->whereIn('source', self::AUTHENTICATED_SOURCES)])
+                ->get();
             $credits = IdentityVerificationCredit::query()->whereKey($attempts->pluck('credit_id')->all())
                 ->get(['id', 'owner_id', 'status', 'attempt_uuid', 'provider_session_id'])->keyBy('id');
             $legacy = IdentityVerificationCredit::query()->whereIn('owner_id', $accounts->modelKeys())
@@ -80,7 +85,13 @@ final class IdentityVerificationEligibility
         return DB::table('identity_verification_attempts as candidate')->select('candidate.id')
             ->whereColumn('candidate.user_id', 'identity_verification_attempts.user_id')
             ->where('candidate.provider', 'didit')->where('candidate.environment', 'live')
-            ->when($established, static fn (QueryBuilder $query): QueryBuilder => $query->whereNotNull('candidate.approved_at'))
+            ->when($established, static fn (QueryBuilder $query): QueryBuilder => $query->where(static function (QueryBuilder $basis): void {
+                $basis->whereNotNull('candidate.approved_at')->orWhereExists(static function (QueryBuilder $history): void {
+                    $history->selectRaw('1')->from('identity_verification_status_changes')
+                        ->whereColumn('attempt_id', 'candidate.id')
+                        ->where('provider_decision', Decision::Expired->value)->whereIn('source', self::AUTHENTICATED_SOURCES);
+                });
+            }))
             ->latest('candidate.created_at')->orderByDesc('candidate.id')->limit(1);
     }
 
@@ -105,10 +116,13 @@ final class IdentityVerificationEligibility
             }
         } else {
             // Select the newest established verification, NOT the newest currently
-            // Approved status. Its later withdrawal/expiry must remain visible.
+            // Approved status. An authenticated identity expiry also establishes
+            // this basis when the preceding approval was never observed locally.
+            // Retain that evidence through later pending/unknown provider states.
             // Local creation order is stable across late callbacks and reapproval;
             // provider_updated_at, last_synced_at and first observation time are not.
-            $attempt = $attempts->first(static fn (IdentityVerificationAttempt $attempt): bool => $attempt->approved_at !== null);
+            $attempt = $attempts->first(static fn (IdentityVerificationAttempt $attempt): bool =>
+                $attempt->approved_at !== null || (bool) $attempt->getAttribute('identity_expiry_observed'));
             if ($attempt === null) {
                 if ($legacy) {
                     // No silent legacy import, grant, or bulk removal. The eventual
