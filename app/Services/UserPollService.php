@@ -35,10 +35,10 @@ class UserPollService implements UserPollServiceContract
         // alone produces `votes_count` (raw votes) — kept here
         // because some downstream consumers still read it, but the
         // resource specifically wants the distinct count.
-        return $user->polls()
+        $polls = $user->polls()
             ->withoutGlobalScope('public_polls')
             ->withTrashed()
-            ->with('resultSnapshot')
+            ->with(['resultSnapshot', 'user' => fn ($query) => $query->withExists('approvedIdentityChecks')])
             ->withCount('votes')
             ->selectSub(
                 PollVote::selectRaw('COUNT(DISTINCT user_id)')
@@ -47,6 +47,10 @@ class UserPollService implements UserPollServiceContract
             )
             ->orderBy('created_at', 'desc')
             ->paginate($perPage);
+
+        resolve(IdentityVerificationStatus::class)->preload($polls->getCollection()->pluck('user')->filter());
+
+        return $polls;
     }
 
     public function getUserReactions(User $user, int $perPage = 25): LengthAwarePaginator

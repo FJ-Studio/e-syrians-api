@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use App\Enums\ProfileChangeTypeEnum;
 use Illuminate\Support\Facades\Date;
 use App\Contracts\FileUploadServiceContract;
+use App\Services\IdentityVerificationStatus;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
@@ -28,10 +29,9 @@ class UserResource extends JsonResource
             || (isset($this->additional['isOwner']) && $this->additional['isOwner'] === true);
 
         $user = $this->resource;
-        $badgeLoaded = array_key_exists('approved_identity_checks_exists', $user->getAttributes());
-        $idCheckApproved = $badgeLoaded
-            ? (bool) $user->getAttribute('approved_identity_checks_exists')
-            : ($isOwner && $user->approvedIdentityChecks()->exists());
+        $badgeLoaded = array_key_exists('approved_identity_checks_exists', $user->getAttributes())
+            || (IdentityVerificationStatus::enabled() && array_key_exists(IdentityVerificationStatus::ATTRIBUTE, $user->getAttributes()));
+        $idCheckApproved = ($badgeLoaded || $isOwner) && resolve(IdentityVerificationStatus::class)->approved($user);
         $communityVerified = $user->isCommunityVerified();
 
         $avatarUrl = null;
@@ -85,8 +85,8 @@ class UserResource extends JsonResource
             'ethnicity' => $this->ethnicity,
             'community_verified_at' => $user->verified_at,
             'verified_at' => $user->verified_at, // Compatibility for older clients; community only.
-            // The public views opt in by loading approvedIdentityChecks existence. Do not
-            // expose verification records or query for each author at render time.
+            // Public views opt in with a preloaded badge flag. Never serialize
+            // internal eligibility details or query separately for every author.
             'verification_badge' => $this->when($badgeLoaded || $isOwner, fn () => match (true) {
                 $communityVerified && $idCheckApproved => 'both',
                 $idCheckApproved => 'identity',

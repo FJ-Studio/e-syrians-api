@@ -11,6 +11,7 @@ use Illuminate\Http\JsonResponse;
 use App\Services\IdentityStoreGateway;
 use App\Services\IdentityStoreCheckout;
 use App\Services\AppStoreSandboxService;
+use App\Services\IdentityVerificationStatus;
 use App\Services\IdentityVerificationService;
 use App\Services\IdentityVerificationCheckout;
 use App\Contracts\IdentitySandboxServiceContract;
@@ -49,7 +50,7 @@ class IdentityVerificationController extends IdentitySandboxController
     {
         return [
             ...parent::summaryData($user),
-            'account_approved' => $user->approvedIdentityChecks()->exists(),
+            'account_approved' => resolve(IdentityVerificationStatus::class)->approved($user),
             'can_purchase' => ! $this->storeSandbox() && $this->checkout->ready(),
             'price_minor' => IdentityVerificationCheckout::AMOUNT,
             'currency' => strtoupper(IdentityVerificationCheckout::CURRENCY),

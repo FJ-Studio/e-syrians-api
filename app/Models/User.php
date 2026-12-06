@@ -215,6 +215,7 @@ class User extends Authenticatable implements MustVerifyEmail, FilamentUser
         'remember_token',
         'two_factor_secret',
         'recovery_codes',
+        'identity_verification_eligibility_exists',
     ];
 
     /**
