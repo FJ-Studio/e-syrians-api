@@ -215,9 +215,14 @@ class IdentityVerificationCheckout
             // Record reversals even if Stripe delivers the paid event later.
             $order->forceFill(['status' => 'reversed', 'stripe_payment_intent' => $intent])->save();
             if ($order->credit_id !== null) {
-                IdentityVerificationCredit::query()->whereKey($order->credit_id)
+                $lifecycle = resolve(IdentityVerificationBindingLifecycle::class);
+                $lifecycle->lockCreditAccount((int) $order->credit_id);
+                $changed = IdentityVerificationCredit::query()->whereKey($order->credit_id)
                     ->whereIn('status', ['available', 'creating', 'pending', 'in_review'])
                     ->update(['status' => 'revoked', 'provider_url' => null]);
+                if ($changed > 0) {
+                    $lifecycle->creditChanged((int) $order->credit_id);
+                }
             }
         }, 3);
     }

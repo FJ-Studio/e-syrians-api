@@ -82,7 +82,7 @@ function profileMatchingBinding(IdentityVerificationAttempt $attempt, array $cha
     ])->fresh();
 }
 
-it('records a private match without changing activation validity financial state or community verification', function (): void {
+it('records a private match and internal activation without changing financial state or community verification', function (): void {
     $attempt = profileMatchingAttempt();
     $binding = profileMatchingBinding($attempt);
     $credit = $attempt->credit->getAttributes();
@@ -93,7 +93,7 @@ it('records a private match without changing activation validity financial state
     $binding->refresh();
     $attempt->refresh();
     expect($binding->match_status)->toBe(MatchStatus::Matched)
-        ->and($binding->status)->toBe(BindingStatus::Pending)
+        ->and($binding->status)->toBe(BindingStatus::Active)
         ->and($binding->valid_until)->toBeNull()
         ->and($binding->matching_policy_version)->toBe(1)
         ->and($binding->reason_code)->toBe('identity_fields_agree')
@@ -118,12 +118,12 @@ it('records a private match without changing activation validity financial state
     Http::assertSentCount(1);
 });
 
-it('does not create or automatically select a binding for a matching approved attempt', function (): void {
+it('selects and activates a matching approved attempt when the staged lifecycle is enabled in tests', function (): void {
     $attempt = profileMatchingAttempt();
     profileMatchingResponse($attempt);
     resolve(IdentityVerificationDecisionSync::class)->sync($attempt->id, 'manual_refresh');
     expect($attempt->fresh()->verified_identity)->not->toBeNull();
-    $this->assertDatabaseCount('identity_verification_bindings', 0);
+    expect(IdentityVerificationBinding::query()->sole()->status)->toBe(BindingStatus::Active);
 });
 
 it('uses the same matching policy for authenticated webhook and reconciliation observations', function (string $source): void {
@@ -138,7 +138,7 @@ it('uses the same matching policy for authenticated webhook and reconciliation o
     profileMatchingResponse($attempt);
     resolve(IdentityVerificationDecisionSync::class)->sync($attempt->id, $source, $event?->id);
     expect($binding->fresh()->match_status)->toBe(MatchStatus::Matched)
-        ->and($binding->fresh()->status)->toBe(BindingStatus::Pending)
+        ->and($binding->fresh()->status)->toBe(BindingStatus::Active)
         ->and(config('identity-verification.reconciliation.enabled'))->toBeFalse();
     Http::assertSentCount(1);
 })->with(['webhook', 'reconciliation']);
@@ -192,7 +192,7 @@ it('updates the private result for corrected or incomplete approved evidence', f
     resolve(IdentityVerificationDecisionSync::class)->sync($attempt->id, 'manual_refresh');
     expect($binding->fresh()->match_status)->toBe($expected)
         ->and($binding->fresh()->matched_at)->toBeNull()
-        ->and($binding->fresh()->status)->toBe(BindingStatus::Pending)
+        ->and($binding->fresh()->status)->toBe(BindingStatus::Suspended)
         ->and($binding->fresh()->last_evaluated_at->equalTo(now()))->toBeTrue();
 })->with([
     [['first_name' => 'Firas'], MatchStatus::NeedsReview],
@@ -301,7 +301,7 @@ it('rechecks compared profile fields without provider calls and never leaves a s
     expect($binding->fresh()->match_status)->toBe($expected)
         ->and($binding->fresh()->matched_at)->toBeNull()
         ->and($binding->fresh()->profile_fingerprint)->not->toBe($fingerprint)
-        ->and($binding->fresh()->status)->toBe(BindingStatus::Pending);
+        ->and($binding->fresh()->status)->toBe(BindingStatus::Suspended);
     Http::assertSentCount(1);
 })->with([
     [['name' => 'Other'], MatchStatus::NeedsReview],

@@ -18,7 +18,7 @@ class IdentityVerificationDecisionSync
     }
 
     /**
-     * Observe an existing attempt, never grant/revoke account eligibility or funds.
+     * Observe an existing attempt; gated lifecycle writes are private, not badge/fund grants.
      * Reconciliation may call this later; no scheduler is enabled here.
      *
      * @return ?string The authenticated raw status, or null for an ignored attempt/event.
@@ -95,12 +95,6 @@ class IdentityVerificationDecisionSync
                 ]);
             }
             $attempt->save();
-            if ($observation['identity'] !== null) {
-                // Same transaction as the observation and existing wallet flow.
-                // No binding is created, repointed, activated or suspended.
-                resolve(IdentityVerificationMatching::class)->recordSelected($user, $attempt);
-            }
-
             // Recover uncertain creation only from the authenticated session.
             // This never changes a credit's status, owner or financial ledger.
             if ($credit->status === 'creating' && $credit->provider_session_id === null) {
@@ -108,7 +102,10 @@ class IdentityVerificationDecisionSync
             }
             // Metadata corrections are auditable even without a status change.
             // Repeated identical observations still only refresh freshness.
-            if ($changed || ! $attempt->statusChanges()->exists()) {
+            $lastAuthenticated = $attempt->statusChanges()->whereIn('source', ['manual_refresh', 'webhook', 'reconciliation'])
+                ->reorder()->latest('observed_at')->orderByDesc('id')->first(['provider_status', 'provider_decision']);
+            if ($changed || $lastAuthenticated === null || $lastAuthenticated->provider_status !== $observation['status']
+                || $lastAuthenticated->provider_decision !== $attempt->providerDecision()) {
                 $attempt->statusChanges()->create([
                     ...$observation['metadata'],
                     'provider_status' => $observation['status'], 'source' => $source,
@@ -116,6 +113,9 @@ class IdentityVerificationDecisionSync
                     'provider_updated_at' => $event?->provider_updated_at, 'observed_at' => $observedAt,
                 ]);
             }
+            // History must precede selection: first-observed identity expiry is
+            // an established basis even when its approval was never seen here.
+            resolve(IdentityVerificationBindingLifecycle::class)->observed($user, $attempt, $source);
             $event?->forceFill(['status' => 'processed', 'processed_at' => $observedAt, 'last_error_code' => null])->save();
 
             return $observation['status'];

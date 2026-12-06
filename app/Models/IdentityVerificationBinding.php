@@ -9,6 +9,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use App\Enums\IdentityVerificationMatchStatus;
 use App\Enums\IdentityVerificationBindingStatus;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
@@ -22,6 +23,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property ?Carbon $matched_at
  * @property ?Carbon $valid_until
  * @property ?Carbon $last_evaluated_at
+ * @property ?int $lifecycle_policy_version
+ * @property ?IdentityVerificationBindingStatus $lifecycle_status
+ * @property ?string $lifecycle_reason_code
+ * @property ?Carbon $lifecycle_evaluated_at
  */
 class IdentityVerificationBinding extends Model
 {
@@ -43,6 +48,9 @@ class IdentityVerificationBinding extends Model
             'matched_at' => 'datetime',
             'valid_until' => 'datetime',
             'last_evaluated_at' => 'datetime',
+            'lifecycle_policy_version' => 'integer',
+            'lifecycle_status' => IdentityVerificationBindingStatus::class,
+            'lifecycle_evaluated_at' => 'datetime',
         ];
     }
 
@@ -57,12 +65,25 @@ class IdentityVerificationBinding extends Model
             if ($attempt === null || $attempt->user_id !== $binding->user_id) {
                 throw new LogicException('The identity binding must use an attempt belonging to the same account.');
             }
-            if ($binding->exists && $binding->isDirty('attempt_id') && $binding->getRawOriginal('matching_policy_version') !== null) {
+            if ($binding->exists && $binding->isDirty('attempt_id') && ($binding->getRawOriginal('matching_policy_version') !== null
+                || $binding->getRawOriginal('profile_fingerprint') !== null || $binding->getRawOriginal('matched_at') !== null
+                || $binding->getRawOriginal('match_status') === IdentityVerificationMatchStatus::Matched->value)) {
                 // A decision for one document cannot be carried to another.
                 $binding->forceFill([
                     'match_status' => IdentityVerificationMatchStatus::Unchecked,
                     'matching_policy_version' => null, 'profile_fingerprint' => null,
                     'reason_code' => 'matching_attempt_changed', 'matched_at' => null, 'last_evaluated_at' => null,
+                ]);
+            }
+            if ($binding->exists && $binding->isDirty('attempt_id') && ($binding->getRawOriginal('lifecycle_policy_version') !== null
+                || $binding->getRawOriginal('status') === IdentityVerificationBindingStatus::Active->value)) {
+                $explicitHold = $binding->isDirty('status') && in_array($binding->status, [
+                    IdentityVerificationBindingStatus::Suspended, IdentityVerificationBindingStatus::Revoked, IdentityVerificationBindingStatus::Expired,
+                ], true);
+                $binding->forceFill([
+                    'status' => $explicitHold ? $binding->status : IdentityVerificationBindingStatus::Pending, 'valid_until' => null,
+                    'lifecycle_policy_version' => null, 'lifecycle_status' => null,
+                    'lifecycle_reason_code' => null, 'lifecycle_evaluated_at' => null,
                 ]);
             }
         });
@@ -78,5 +99,11 @@ class IdentityVerificationBinding extends Model
     public function attempt(): BelongsTo
     {
         return $this->belongsTo(IdentityVerificationAttempt::class);
+    }
+
+    /** @return HasMany<IdentityVerificationBindingChange, $this> */
+    public function lifecycleChanges(): HasMany
+    {
+        return $this->hasMany(IdentityVerificationBindingChange::class, 'binding_id')->oldest('observed_at')->orderBy('id');
     }
 }
