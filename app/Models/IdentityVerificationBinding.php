@@ -57,6 +57,14 @@ class IdentityVerificationBinding extends Model
             if ($attempt === null || $attempt->user_id !== $binding->user_id) {
                 throw new LogicException('The identity binding must use an attempt belonging to the same account.');
             }
+            if ($binding->exists && $binding->isDirty('attempt_id') && $binding->getRawOriginal('matching_policy_version') !== null) {
+                // A decision for one document cannot be carried to another.
+                $binding->forceFill([
+                    'match_status' => IdentityVerificationMatchStatus::Unchecked,
+                    'matching_policy_version' => null, 'profile_fingerprint' => null,
+                    'reason_code' => 'matching_attempt_changed', 'matched_at' => null, 'last_evaluated_at' => null,
+                ]);
+            }
         });
     }
 

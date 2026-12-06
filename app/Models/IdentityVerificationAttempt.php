@@ -8,6 +8,7 @@ use LogicException;
 use Illuminate\Support\Str;
 use Illuminate\Support\Carbon;
 use Illuminate\Database\Eloquent\Model;
+use App\Enums\IdentityVerificationEvidenceStatus;
 use App\Enums\IdentityVerificationProviderDecision;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -40,6 +41,8 @@ use App\Enums\IdentityVerificationExpiryMetadataStatus;
  * @property ?IdentityVerificationExpiryMetadataStatus $provider_expiry_metadata_status
  * @property ?IdentityVerificationExpiryMetadataStatus $document_expiry_metadata_status
  * @property ?array<array-key, mixed> $verified_identity
+ * @property ?string $identity_document_node_id
+ * @property ?IdentityVerificationEvidenceStatus $identity_evidence_status
  */
 class IdentityVerificationAttempt extends Model
 {
@@ -66,6 +69,7 @@ class IdentityVerificationAttempt extends Model
             'provider_expiry_metadata_status' => IdentityVerificationExpiryMetadataStatus::class,
             'document_expiry_metadata_status' => IdentityVerificationExpiryMetadataStatus::class,
             'verified_identity' => 'encrypted:array',
+            'identity_evidence_status' => IdentityVerificationEvidenceStatus::class,
         ];
     }
 
@@ -87,7 +91,7 @@ class IdentityVerificationAttempt extends Model
                 }
             }
 
-            foreach (['uuid', 'user_id', 'credit_id', 'provider', 'environment', 'provider_session_id', 'workflow_id', 'application_id', 'document_expiry_node_id'] as $field) {
+            foreach (['uuid', 'user_id', 'credit_id', 'provider', 'environment', 'provider_session_id', 'workflow_id', 'application_id', 'document_expiry_node_id', 'identity_document_node_id'] as $field) {
                 if ($attempt->exists && $attempt->getRawOriginal($field) !== null && $attempt->isDirty($field)) {
                     throw new LogicException('Verification attempt ownership and provider references cannot be reassigned.');
                 }

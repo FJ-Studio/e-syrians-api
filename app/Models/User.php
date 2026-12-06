@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Builder;
 use App\Contracts\AudienceServiceContract;
 use Filament\Models\Contracts\FilamentUser;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use App\Services\IdentityVerificationMatching;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -108,6 +109,15 @@ class User extends Authenticatable implements MustVerifyEmail, FilamentUser
                 'email' => 'email_hashed',
                 'phone' => 'phone_hashed',
             ], true);
+        });
+        static::updated(function (self $user): void {
+            if (IdentityVerificationMatching::enabled() && $user->wasChanged(['name', 'surname', 'birth_date'])) {
+                $matching = resolve(IdentityVerificationMatching::class);
+                // The user write precedes binding locks, as it does in decision
+                // sync. Invalidate before a potentially failing re-comparison.
+                $matching->invalidateProfile((int) $user->id);
+                $matching->profileChanged((int) $user->id);
+            }
         });
     }
 

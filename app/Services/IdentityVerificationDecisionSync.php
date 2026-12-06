@@ -66,10 +66,17 @@ class IdentityVerificationDecisionSync
                 return null;
             }
 
-            $observation = $this->didit->observation($session, $attempt->uuid, $attempt->workflow_id, $attempt->document_expiry_node_id);
+            $observation = $this->didit->observation(
+                $session,
+                $attempt->uuid,
+                $attempt->workflow_id,
+                $attempt->document_expiry_node_id,
+                $attempt->identity_document_node_id
+            );
             $observedAt = now();
             $attempt->forceFill([
                 ...$observation['metadata'],
+                ...($observation['identity'] ?? []),
                 'provider_session_id' => $session,
                 'application_id' => $attempt->application_id ?? $event?->application_id,
                 'provider_status' => $observation['status'],
@@ -88,6 +95,11 @@ class IdentityVerificationDecisionSync
                 ]);
             }
             $attempt->save();
+            if ($observation['identity'] !== null) {
+                // Same transaction as the observation and existing wallet flow.
+                // No binding is created, repointed, activated or suspended.
+                resolve(IdentityVerificationMatching::class)->recordSelected($user, $attempt);
+            }
 
             // Recover uncertain creation only from the authenticated session.
             // This never changes a credit's status, owner or financial ledger.
