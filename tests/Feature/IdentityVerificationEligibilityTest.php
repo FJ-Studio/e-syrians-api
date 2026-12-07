@@ -11,6 +11,7 @@ use App\Models\IdentitySandboxCredit;
 use App\Models\IdentityVerificationCredit;
 use App\Models\IdentityVerificationAttempt;
 use App\Models\IdentityVerificationBinding;
+use Tests\Support\IdentityEligibilityFixture;
 use App\Enums\IdentityVerificationMatchStatus;
 use App\Enums\IdentityVerificationBindingStatus;
 use App\Services\IdentityVerificationEligibility;
@@ -30,7 +31,7 @@ beforeEach(function (): void {
     ]);
 });
 
-function eligibilityAttempt(?User $user = null, ?string $status = 'Approved', array $attributes = [], string $creditStatus = 'approved'): IdentityVerificationAttempt
+function eligibilityAttempt(?User $user = null, ?string $status = 'Approved', array $attributes = [], string $creditStatus = 'approved', bool $bound = true): IdentityVerificationAttempt
 {
     $user ??= User::factory()->create(['verified_at' => null]);
     $credit = IdentityVerificationCredit::query()->forceCreate([
@@ -39,7 +40,7 @@ function eligibilityAttempt(?User $user = null, ?string $status = 'Approved', ar
         'provider_session_id' => (string) Str::uuid(),
     ]);
 
-    return IdentityVerificationAttempt::query()->create([
+    $attempt = IdentityVerificationAttempt::query()->create([
         'uuid' => $credit->attempt_uuid, 'user_id' => $user->id, 'credit_id' => $credit->id,
         'provider_session_id' => $credit->provider_session_id,
         'workflow_id' => config('identity-verification.didit.workflow'),
@@ -47,6 +48,12 @@ function eligibilityAttempt(?User $user = null, ?string $status = 'Approved', ar
         'approved_at' => $status === 'Approved' ? now() : null,
         ...$attributes,
     ])->fresh();
+    IdentityEligibilityFixture::observe($attempt);
+    if ($bound && ($attempt->approved_at !== null || in_array($status, ['Approved', 'Kyc Expired'], true))) {
+        IdentityEligibilityFixture::bind($attempt);
+    }
+
+    return $attempt->fresh();
 }
 
 it('evaluates exact provider decisions without mutating their meaning', function (?string $status, bool $previouslyApproved, Decision $decision, bool $eligible): void {
@@ -54,7 +61,7 @@ it('evaluates exact provider decisions without mutating their meaning', function
     $result = resolve(IdentityVerificationEligibility::class)->evaluate($attempt->user);
     expect($result)->toBe([
         'eligible' => $eligible, 'decision' => $decision,
-        'reason_code' => $status === 'Approved' && ! $previouslyApproved ? 'approval_unrecorded' : 'provider_'.$decision->value,
+        'reason_code' => $status === 'Approved' ? ($previouslyApproved ? 'approved_binding_current' : 'approval_unrecorded') : 'provider_'.$decision->value,
         'attempt_id' => $attempt->id,
     ]);
     Http::assertNothingSent();
@@ -111,6 +118,8 @@ it('selects a newly approved renewal and does not let a later callback on the ol
     $service = resolve(IdentityVerificationEligibility::class);
     expect($service->evaluate($old->user)['attempt_id'])->toBe($old->id);
     $new->update(['provider_status' => 'Approved', 'approved_at' => now()]);
+    IdentityEligibilityFixture::observe($new);
+    IdentityEligibilityFixture::bind($new);
     $old->update(['provider_status' => 'Kyc Expired', 'last_synced_at' => now()]);
     expect($service->evaluate($old->user)['attempt_id'])->toBe($new->id)
         ->and($service->evaluate($old->user)['eligible'])->toBeTrue();
@@ -119,8 +128,8 @@ it('selects a newly approved renewal and does not let a later callback on the ol
 });
 
 it('honors an existing explicit binding without selecting or activating another attempt', function (): void {
-    $selected = eligibilityAttempt(status: 'Declined', attributes: ['approved_at' => now()->subDay()]);
-    $new = eligibilityAttempt($selected->user);
+    $selected = eligibilityAttempt(status: 'Declined', attributes: ['approved_at' => now()->subDay()], bound: false);
+    $new = eligibilityAttempt($selected->user, bound: false);
     $binding = IdentityVerificationBinding::query()->create([
         'user_id' => $selected->user_id, 'attempt_id' => $selected->id,
     ])->fresh();
@@ -132,7 +141,7 @@ it('honors an existing explicit binding without selecting or activating another 
 });
 
 it('does not override a negative local binding with provider approval', function (IdentityVerificationBindingStatus $status): void {
-    $attempt = eligibilityAttempt();
+    $attempt = eligibilityAttempt(bound: false);
     $binding = IdentityVerificationBinding::query()->create([
         'user_id' => $attempt->user_id, 'attempt_id' => $attempt->id, 'status' => $status,
     ]);
@@ -146,6 +155,8 @@ it('restores provider eligibility on confirmed reapproval but never restores a r
     $service = resolve(IdentityVerificationEligibility::class);
     expect($service->evaluate($attempt->user)['eligible'])->toBeFalse();
     $attempt->update(['provider_status' => 'Approved', 'last_synced_at' => now()]);
+    IdentityEligibilityFixture::observe($attempt);
+    IdentityEligibilityFixture::bind($attempt);
     $result = $service->evaluate($attempt->user);
     expect($result['eligible'])->toBe(! $revoked)
         ->and($attempt->credit->fresh()->status)->toBe($revoked ? 'revoked' : 'declined');
@@ -202,7 +213,7 @@ it('does not accept a credit now owned by another account', function (): void {
 });
 
 it('isolates sandbox and other-provider records from live eligibility', function (string $provider, string $environment): void {
-    $attempt = eligibilityAttempt();
+    $attempt = eligibilityAttempt(bound: false);
     DB::table('identity_verification_attempts')->where('id', $attempt->id)->update(compact('provider', 'environment'));
     $result = resolve(IdentityVerificationEligibility::class)->evaluate($attempt->user);
     expect($result['eligible'])->toBeFalse()->and($result['reason_code'])->toBe('no_attempt');
@@ -218,8 +229,8 @@ it('does not use a sandbox wallet approval as live evidence', function (): void 
 });
 
 it('never falls back when an explicit selection no longer references an eligible live attempt', function (): void {
-    $old = eligibilityAttempt();
-    $selected = eligibilityAttempt($old->user);
+    $old = eligibilityAttempt(bound: false);
+    $selected = eligibilityAttempt($old->user, bound: false);
     IdentityVerificationBinding::query()->create(['user_id' => $old->user_id, 'attempt_id' => $selected->id]);
     DB::table('identity_verification_attempts')->where('id', $selected->id)->update(['environment' => 'sandbox']);
     $result = resolve(IdentityVerificationEligibility::class)->evaluate($old->user);
@@ -227,12 +238,12 @@ it('never falls back when an explicit selection no longer references an eligible
 });
 
 it('does not create or activate a binding or claim matching from provider eligibility', function (bool $bound): void {
-    $attempt = eligibilityAttempt();
+    $attempt = eligibilityAttempt(bound: false);
     $binding = $bound ? IdentityVerificationBinding::query()->create([
         'user_id' => $attempt->user_id, 'attempt_id' => $attempt->id,
     ])->fresh() : null;
     $before = $binding?->getAttributes();
-    expect(resolve(IdentityVerificationEligibility::class)->evaluate($attempt->user)['eligible'])->toBeTrue()
+    expect(resolve(IdentityVerificationEligibility::class)->evaluate($attempt->user)['eligible'])->toBeFalse()
         ->and($binding?->fresh()->getAttributes())->toBe($before);
     $this->assertDatabaseCount('identity_verification_bindings', $bound ? 1 : 0);
     if ($binding !== null) {
@@ -296,7 +307,7 @@ it('preserves the last confirmed eligibility when an authenticated refresh fails
 })->with([['Approved', 503], ['Approved', 429], ['Declined', 503], ['Kyc Expired', 503]]);
 
 it('is read only and leaves matching bindings entitlements community permissions and API badges untouched', function (): void {
-    $attempt = eligibilityAttempt(status: 'Declined', attributes: ['approved_at' => now()->subDay()]);
+    $attempt = eligibilityAttempt(status: 'Declined', attributes: ['approved_at' => now()->subDay()], bound: false);
     $user = $attempt->user;
     $binding = IdentityVerificationBinding::query()->create(['user_id' => $user->id, 'attempt_id' => $attempt->id])->fresh();
     $before = [$user->getAttributes(), $attempt->getAttributes(), $attempt->credit->getAttributes(), $binding->getAttributes()];
@@ -314,7 +325,7 @@ it('is read only and leaves matching bindings entitlements community permissions
         ->and($binding->fresh()->match_status)->toBe(IdentityVerificationMatchStatus::Unchecked)
         ->and($binding->fresh()->status)->toBe(IdentityVerificationBindingStatus::Pending)
         ->and(config('identity-verification.reconciliation.enabled', false))->toBeFalse();
-    $this->assertDatabaseCount('identity_verification_status_changes', 0);
+    $this->assertDatabaseCount('identity_verification_status_changes', 2);
     $this->assertDatabaseCount('identity_verification_credit_events', 0);
     Http::assertNothingSent();
     Bus::assertNothingDispatched();

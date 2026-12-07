@@ -1,5 +1,10 @@
 # ID verification: current check and lifecycle — disabled API checkpoint
 
+This records the lifecycle checkpoint merged in #111. The follow-up
+[effective eligibility integration](identity-verification-effective-eligibility.md)
+adds read-time binding/fingerprint checks and private observation-revision
+fences. All rollout switches remain disabled.
+
 The purpose is to connect an account to its current Didit check, compare its
 identity, and maintain a private state for that connection. This is not another
 user-facing feature and does not activate the ID badge.

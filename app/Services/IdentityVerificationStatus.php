@@ -56,8 +56,8 @@ final class IdentityVerificationStatus
     /** @param array{eligible: bool, reason_code: string} $result */
     private function project(array $result): bool
     {
-        // Compatibility display only, NOT a new observation, profile match or
-        // entitlement. A known modern withdrawal never reaches this exception.
-        return $result['eligible'] || $result['reason_code'] === 'legacy_approval_unresolved';
+        // The disabled path above preserves existing credit-based display.
+        // Once enabled, unresolved legacy approval is not a matched binding.
+        return $result['eligible'];
     }
 }

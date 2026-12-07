@@ -43,6 +43,8 @@ use App\Enums\IdentityVerificationExpiryMetadataStatus;
  * @property ?array<array-key, mixed> $verified_identity
  * @property ?string $identity_document_node_id
  * @property ?IdentityVerificationEvidenceStatus $identity_evidence_status
+ * @property int $decision_revision
+ * @property ?int $identity_evidence_revision
  */
 class IdentityVerificationAttempt extends Model
 {
@@ -70,6 +72,8 @@ class IdentityVerificationAttempt extends Model
             'document_expiry_metadata_status' => IdentityVerificationExpiryMetadataStatus::class,
             'verified_identity' => 'encrypted:array',
             'identity_evidence_status' => IdentityVerificationEvidenceStatus::class,
+            'decision_revision' => 'integer',
+            'identity_evidence_revision' => 'integer',
         ];
     }
 

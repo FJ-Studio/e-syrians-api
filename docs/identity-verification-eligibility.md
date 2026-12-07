@@ -1,5 +1,11 @@
 # Identity eligibility — enforcement checkpoints 1–2 (disabled)
 
+This records the provider/entitlement evaluator and API projections through
+#109. The [effective eligibility integration](identity-verification-effective-eligibility.md)
+supersedes that provider-only result and legacy display exception on the enabled
+path by requiring a current matched binding. All three rollout switches remain
+disabled; the existing disabled-path credit display is unchanged.
+
 Checkpoint 1 introduced a read-only policy evaluator. Checkpoint 2 adds gated
 API projections using that same policy, with enforcement disabled by default.
 It builds on the model/decision metadata through API #107 and the reconciliation
