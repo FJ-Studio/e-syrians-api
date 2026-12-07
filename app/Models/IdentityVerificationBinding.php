@@ -27,6 +27,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property ?IdentityVerificationBindingStatus $lifecycle_status
  * @property ?string $lifecycle_reason_code
  * @property ?Carbon $lifecycle_evaluated_at
+ * @property ?int $matched_decision_revision
  */
 class IdentityVerificationBinding extends Model
 {
@@ -51,6 +52,7 @@ class IdentityVerificationBinding extends Model
             'lifecycle_policy_version' => 'integer',
             'lifecycle_status' => IdentityVerificationBindingStatus::class,
             'lifecycle_evaluated_at' => 'datetime',
+            'matched_decision_revision' => 'integer',
         ];
     }
 
@@ -71,7 +73,7 @@ class IdentityVerificationBinding extends Model
                 // A decision for one document cannot be carried to another.
                 $binding->forceFill([
                     'match_status' => IdentityVerificationMatchStatus::Unchecked,
-                    'matching_policy_version' => null, 'profile_fingerprint' => null,
+                    'matching_policy_version' => null, 'profile_fingerprint' => null, 'matched_decision_revision' => null,
                     'reason_code' => 'matching_attempt_changed', 'matched_at' => null, 'last_evaluated_at' => null,
                 ]);
             }

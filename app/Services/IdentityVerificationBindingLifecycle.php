@@ -151,7 +151,7 @@ final class IdentityVerificationBindingLifecycle
         }
         if ($invalidate) {
             $binding->forceFill(['match_status' => MatchStatus::Unchecked, 'profile_fingerprint' => null,
-                'matched_at' => null, 'last_evaluated_at' => null, 'reason_code' => 'matching_profile_changed'])->save();
+                'matched_at' => null, 'last_evaluated_at' => null, 'matched_decision_revision' => null, 'reason_code' => 'matching_profile_changed'])->save();
         } elseif (! $this->unavailable($user) && $this->correlated($user, $attempt, $credit)
             && ($source === 'profile_change' || $attempt->providerDecision() === Decision::Approved)) {
             resolve(IdentityVerificationMatching::class)->recordSelected($user, $attempt);
@@ -213,6 +213,8 @@ final class IdentityVerificationBindingLifecycle
         $matching = resolve(IdentityVerificationMatching::class);
         if ($invalidated || $binding->match_status !== MatchStatus::Matched
             || $binding->matching_policy_version !== IdentityVerificationMatchPolicy::VERSION
+            || $attempt->decision_revision < 1 || $binding->matched_decision_revision !== $attempt->decision_revision
+            || $attempt->identity_evidence_revision !== $attempt->decision_revision
             || $binding->profile_fingerprint === null || ! hash_equals($matching->fingerprint($user), $binding->profile_fingerprint)) {
             return [$binding->status === BindingStatus::Active || $binding->lifecycle_status === BindingStatus::Active || $invalidated
                 || $binding->lifecycleChanges()->where('to_attempt_id', $attempt->id)->where('to_status', BindingStatus::Active->value)->exists()

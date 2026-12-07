@@ -64,6 +64,9 @@ final class IdentityVerificationMatching
             'match_status' => $result['status'], 'reason_code' => $result['reason_code'],
             'matching_policy_version' => IdentityVerificationMatchPolicy::VERSION,
             'profile_fingerprint' => $fingerprint, 'matched_at' => $matchedAt, 'last_evaluated_at' => now(),
+            // A profile-only recheck covers the stored evidence, not a newer
+            // provider decision whose identity report was never processed.
+            'matched_decision_revision' => $attempt->identity_evidence_revision,
         ])->save();
     }
 

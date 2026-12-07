@@ -17,6 +17,7 @@ use App\Models\IdentityVerificationAttempt;
 use App\Models\IdentityVerificationBinding;
 use App\Contracts\FileUploadServiceContract;
 use App\Services\IdentityVerificationStatus;
+use Tests\Support\IdentityEligibilityFixture;
 use App\Services\IdentityVerificationEligibility;
 
 beforeEach(function (): void {
@@ -33,7 +34,7 @@ beforeEach(function (): void {
     Cache::forget('verified_first_registrant_uuids');
 });
 
-function enforcementAttempt(?User $user = null, string $status = 'Approved', array $attributes = [], string $creditStatus = 'approved'): IdentityVerificationAttempt
+function enforcementAttempt(?User $user = null, string $status = 'Approved', array $attributes = [], string $creditStatus = 'approved', bool $bound = true): IdentityVerificationAttempt
 {
     $user ??= User::factory()->create(['verified_at' => null]);
     $credit = IdentityVerificationCredit::query()->forceCreate([
@@ -42,13 +43,19 @@ function enforcementAttempt(?User $user = null, string $status = 'Approved', arr
         'provider_session_id' => (string) Str::uuid(),
     ]);
 
-    return IdentityVerificationAttempt::query()->create([
+    $attempt = IdentityVerificationAttempt::query()->create([
         'uuid' => $credit->attempt_uuid, 'user_id' => $user->id, 'credit_id' => $credit->id,
         'provider_session_id' => $credit->provider_session_id, 'workflow_id' => (string) Str::uuid(),
         'application_id' => '11111111-2222-4333-8444-555555555555',
         'provider_status' => $status, 'last_synced_at' => now(), 'approved_at' => now()->subDay(),
         ...$attributes,
     ])->fresh();
+    IdentityEligibilityFixture::observe($attempt);
+    if ($bound && ($attempt->approved_at !== null || in_array($status, ['Approved', 'Kyc Expired'], true))) {
+        IdentityEligibilityFixture::bind($attempt);
+    }
+
+    return $attempt->fresh();
 }
 
 function enforcementDecision(IdentityVerificationAttempt $attempt, string $status, int $httpStatus = 200): void
@@ -58,6 +65,8 @@ function enforcementDecision(IdentityVerificationAttempt $attempt, string $statu
         'session_id' => $attempt->provider_session_id, 'session_kind' => 'user',
         'workflow_id' => $attempt->workflow_id, 'vendor_data' => $attempt->uuid,
         'environment' => 'live', 'status' => $status,
+        'id_verifications' => [['node_id' => 'synthetic-reader-document', 'status' => 'Approved',
+            'first_name' => $attempt->user->name, 'last_name' => $attempt->user->surname, 'date_of_birth' => $attempt->user->birth_date]],
     ], 'status' => $httpStatus]);
     if (! $registered) {
         Http::fake(['https://verification.didit.me/v3/session/*/decision/' => static function () {
@@ -158,6 +167,8 @@ it('does not fall back to older approval and supports suspension reapproval and 
     $headers = authHeader($old->user);
     foreach ([['Declined', false], ['In Review', false], ['Approved', true], ['Kyc Expired', false], ['Approved', true]] as [$status, $approved]) {
         $current->update(['provider_status' => $status]);
+        IdentityEligibilityFixture::observe($current);
+        IdentityEligibilityFixture::bind($current);
         $this->getJson('/users/me', $headers)->assertOk()->assertJsonPath('data.id_verification_approved', $approved);
         $this->getJson('/users/identity-verification', $headers)->assertOk()->assertJsonPath('data.account_approved', $approved);
     }
@@ -166,7 +177,7 @@ it('does not fall back to older approval and supports suspension reapproval and 
     $this->getJson('/users/identity-verification', $headers)->assertOk()->assertJsonPath('data.account_approved', false);
 });
 
-it('preserves legacy display explicitly but does not let it mask a known modern withdrawal', function (): void {
+it('requires legacy approvals to establish a matched binding when enforcement is enabled', function (): void {
     $user = User::factory()->create(['verified_at' => null]);
     IdentityVerificationCredit::query()->forceCreate([
         'uuid' => (string) Str::uuid(), 'owner_id' => $user->id, 'status' => 'approved',
@@ -176,7 +187,7 @@ it('preserves legacy display explicitly but does not let it mask a known modern 
     expect($service->evaluate($user)['reason_code'])->toBe('legacy_approval_unresolved')
         ->and($service->evaluate($user)['eligible'])->toBeFalse();
     $headers = authHeader($user);
-    $this->getJson('/users/me', $headers)->assertOk()->assertJsonPath('data.id_verification_approved', true);
+    $this->getJson('/users/me', $headers)->assertOk()->assertJsonPath('data.id_verification_approved', false);
     $this->assertDatabaseCount('identity_verification_attempts', 0);
     enforcementAttempt($user, 'Declined');
     $this->getJson('/users/me', $headers)->assertOk()->assertJsonPath('data.id_verification_approved', false);
@@ -200,9 +211,9 @@ it('has an immediate disabled-flag rollback without retaining a decision cache',
     }
 });
 
-it('keeps matching and community participation separate from the staged identity badge', function (): void {
+it('keeps community participation independent from a matched identity badge', function (): void {
     $attempt = enforcementAttempt();
-    $binding = IdentityVerificationBinding::query()->create(['user_id' => $attempt->user_id, 'attempt_id' => $attempt->id])->fresh();
+    $binding = IdentityVerificationBinding::query()->where('user_id', $attempt->user_id)->sole();
     $before = $binding->getAttributes();
     $headers = authHeader($attempt->user);
     $this->getJson('/users/me', $headers)->assertOk()->assertJsonPath('data.id_verification_approved', true);
@@ -211,13 +222,13 @@ it('keeps matching and community participation separate from the staged identity
     }
     expect($binding->fresh()->getAttributes())->toBe($before)
         ->and(config('identity-verification.reconciliation.enabled'))->toBeFalse();
-    $this->assertDatabaseCount('identity_verification_status_changes', 0);
+    $this->assertDatabaseCount('identity_verification_status_changes', 1);
     $this->assertDatabaseCount('identity_verification_credit_events', 0);
 });
 
 it('fails closed for an unknown local binding status rather than causing an API error', function (): void {
     $attempt = enforcementAttempt();
-    $binding = IdentityVerificationBinding::query()->create(['user_id' => $attempt->user_id, 'attempt_id' => $attempt->id]);
+    $binding = IdentityVerificationBinding::query()->where('user_id', $attempt->user_id)->sole();
     DB::table('identity_verification_bindings')->where('id', $binding->id)->update(['status' => 'future_status']);
     $this->getJson('/users/me', authHeader($attempt->user))->assertOk()->assertJsonPath('data.id_verification_approved', false);
 });
@@ -314,13 +325,13 @@ it('chunks large batches and handles duplicate unsaved and missing accounts with
     }
 });
 
-it('projects actual authenticated manual and webhook observations without financial or matching mutations', function (string $source): void {
+it('does not regrant on new observations while the matching writer is paused', function (string $source): void {
     $attempt = enforcementAttempt();
-    $binding = IdentityVerificationBinding::query()->create(['user_id' => $attempt->user_id, 'attempt_id' => $attempt->id])->fresh();
+    $binding = IdentityVerificationBinding::query()->where('user_id', $attempt->user_id)->sole();
     $beforeBinding = $binding->getAttributes();
     $beforeCredit = $attempt->credit->getAttributes();
     $headers = authHeader($attempt->user);
-    foreach ([['Declined', false], ['Approved', true], ['Kyc Expired', false], ['Approved', true], ['Resubmitted', false]] as [$status, $approved]) {
+    foreach ([['Declined', false], ['Approved', false], ['Kyc Expired', false], ['Approved', false], ['Resubmitted', false]] as [$status, $approved]) {
         $this->travel(1)->seconds();
         enforcementDecision($attempt, $status);
         if ($source === 'manual_refresh') {
@@ -353,7 +364,7 @@ it('projects actual authenticated manual and webhook observations without financ
     }
     expect($binding->fresh()->getAttributes())->toBe($beforeBinding)
         ->and($attempt->credit->fresh()->getAttributes())->toBe($beforeCredit);
-    $this->assertDatabaseCount('identity_verification_status_changes', 5);
+    $this->assertDatabaseCount('identity_verification_status_changes', 6);
     $this->assertDatabaseCount('identity_verification_credit_events', 0);
     Http::assertSentCount(5);
 })->with(['manual_refresh', 'webhook']);
@@ -368,7 +379,7 @@ it('keeps the last confirmed API status when a real refresh fails instead of tre
     $this->getJson('/users/me', $headers)->assertOk()->assertJsonPath('data.id_verification_approved', $approved);
     $this->getJson('/users/identity-verification', $headers)->assertOk()->assertJsonPath('data.account_approved', $approved);
     expect($attempt->fresh()->getAttributes())->toBe($before);
-    $this->assertDatabaseCount('identity_verification_status_changes', 0);
+    $this->assertDatabaseCount('identity_verification_status_changes', $status === 'Approved' ? 1 : 2);
     Http::assertSentCount(1);
 })->with([['Approved', true], ['Kyc Expired', false]]);
 
@@ -399,7 +410,8 @@ it('keeps total My Polls queries bounded without serializing its owner for every
 })->with([false, true]);
 
 it('does not let an earlier approval mask a first authenticated identity expiry', function (bool $legacy): void {
-    $user = User::factory()->create(['verified_at' => null]);
+    config(['identity-verification.matching.enabled' => true]);
+    $user = User::factory()->create(['name' => 'Feras', 'surname' => 'Jobeir', 'birth_date' => '1990-04-12', 'verified_at' => null]);
     if ($legacy) {
         IdentityVerificationCredit::query()->forceCreate([
             'uuid' => (string) Str::uuid(), 'owner_id' => $user->id, 'status' => 'approved',
@@ -416,7 +428,7 @@ it('does not let an earlier approval mask a first authenticated identity expiry'
     expect($expired->fresh()->approved_at)->toBeNull();
     $service = resolve(IdentityVerificationEligibility::class);
     expect($service->evaluate($user)['attempt_id'])->toBe($expired->id)
-        ->and($service->evaluate($user)['reason_code'])->toBe('provider_expired');
+        ->and($service->evaluate($user)['reason_code'])->toBe('binding_expired');
 
     // A later unfinished renewal or reversible provider status must not erase
     // the known expiry and cause the old legacy/modern approval to reappear.
@@ -436,13 +448,13 @@ it('does not let an earlier approval mask a first authenticated identity expiry'
     expect($service->evaluate($user)['attempt_id'])->toBe($renewal->id);
 })->with([true, false]);
 
-it('does not treat an unobserved expiry string as authenticated evidence against a legacy approval', function (): void {
+it('does not treat an unobserved expiry or legacy approval as a current matched identity', function (): void {
     $user = User::factory()->create(['verified_at' => null]);
     IdentityVerificationCredit::query()->forceCreate([
         'uuid' => (string) Str::uuid(), 'owner_id' => $user->id, 'status' => 'approved',
         'source' => IdentityVerificationCredit::SOURCE_PURCHASE, 'provider_session_id' => (string) Str::uuid(),
     ]);
-    enforcementAttempt($user, 'Kyc Expired', ['approved_at' => null, 'last_synced_at' => null]);
-    $this->getJson('/users/me', authHeader($user))->assertOk()->assertJsonPath('data.id_verification_approved', true);
+    enforcementAttempt($user, 'Kyc Expired', ['approved_at' => null, 'last_synced_at' => null], bound: false);
+    $this->getJson('/users/me', authHeader($user))->assertOk()->assertJsonPath('data.id_verification_approved', false);
     expect(resolve(IdentityVerificationEligibility::class)->evaluate($user)['reason_code'])->toBe('legacy_approval_unresolved');
 });

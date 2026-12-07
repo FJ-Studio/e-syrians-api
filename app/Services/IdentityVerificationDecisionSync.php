@@ -74,9 +74,12 @@ class IdentityVerificationDecisionSync
                 $attempt->identity_document_node_id
             );
             $observedAt = now();
+            $revision = $attempt->decision_revision + 1;
             $attempt->forceFill([
                 ...$observation['metadata'],
                 ...($observation['identity'] ?? []),
+                'decision_revision' => $revision,
+                'identity_evidence_revision' => $observation['identity'] !== null ? $revision : $attempt->identity_evidence_revision,
                 'provider_session_id' => $session,
                 'application_id' => $attempt->application_id ?? $event?->application_id,
                 'provider_status' => $observation['status'],
