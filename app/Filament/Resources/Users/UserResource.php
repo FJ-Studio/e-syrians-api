@@ -20,6 +20,7 @@ use App\Filament\Resources\Users\Schemas\UserForm;
 use App\Filament\Resources\Users\Tables\UsersTable;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
 use App\Filament\Resources\Users\Schemas\UserInfolist;
+use App\Filament\Resources\Users\RelationManagers\IdentityVerificationAttemptsRelationManager;
 
 class UserResource extends Resource
 {
@@ -45,7 +46,7 @@ class UserResource extends Resource
     public static function getRelations(): array
     {
         return [
-            //
+            IdentityVerificationAttemptsRelationManager::class,
         ];
     }
 

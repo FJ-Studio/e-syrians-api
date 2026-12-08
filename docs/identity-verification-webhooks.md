@@ -179,13 +179,17 @@ These guards affect decision GETs only; existing create/refund retry semantics
 are unchanged, and with the new flag off existing request behaviour is unchanged.
 
 Preflight requires live provider configuration, a durable queue (not sync/null),
-and a shared cache/limiter store. Redis is supported; a database cache must use
-an explicitly independent connection for both counters and locks, not the account
-transaction's default connection. Otherwise budget increments and 429 pauses
-could roll back with a failed observation. In-memory cache is allowed only in
-automated tests. Verify all nodes share the same configured cache, queues are
+and a shared provider-budget store. `reconciliation.cache_store` in
+`config/identity-verification.php` explicitly defaults to `redis`: counters,
+429 pauses and locks all use that store, independently of application
+`CACHE_STORE` and `cache.limiter`. No production environment setting is changed.
+An explicitly selected database store must still use independent connections
+for both counters and locks, not the account transaction's default connection.
+Otherwise budget increments and 429 pauses could roll back with a failed
+observation. In-memory cache is allowed only in automated tests. Verify all
+nodes share the same configured provider-budget cache, queues are
 consumed, worker visibility/retry settings exceed the 60-second job timeout,
-and both checkpoint migrations are applied before an authorized activation.
+and all verification migrations are applied before an authorized activation.
 
 Operational attempt fields are private: next due time, lease token/expiry,
 consecutive failure count and controlled last-error code. Queue/decision/worker
