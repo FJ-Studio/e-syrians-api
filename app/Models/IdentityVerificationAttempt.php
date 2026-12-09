@@ -9,6 +9,7 @@ use Illuminate\Support\Str;
 use Illuminate\Support\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use App\Enums\IdentityVerificationEvidenceStatus;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use App\Enums\IdentityVerificationProviderDecision;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -133,5 +134,17 @@ class IdentityVerificationAttempt extends Model
     public function statusChanges(): HasMany
     {
         return $this->hasMany(IdentityVerificationStatusChange::class, 'attempt_id')->oldest('observed_at')->orderBy('id');
+    }
+
+    /** @return HasOne<IdentityVerificationBinding, $this> */
+    public function selectedBinding(): HasOne
+    {
+        return $this->hasOne(IdentityVerificationBinding::class, 'attempt_id');
+    }
+
+    /** @return HasMany<DiditWebhookEvent, $this> */
+    public function webhookEvents(): HasMany
+    {
+        return $this->hasMany(DiditWebhookEvent::class, 'attempt_id');
     }
 }

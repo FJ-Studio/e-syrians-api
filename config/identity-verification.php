@@ -12,6 +12,9 @@ return [
     ],
     'reconciliation' => [
         'enabled' => env('DIDIT_RECONCILIATION_ENABLED', false),
+        // Dedicated provider counters, pauses and locks. Never inherit the
+        // application's cache/limiter, which may share its account transaction.
+        'cache_store' => 'redis',
         'batch_size' => 50,
         'pending_interval' => 300,
         'approved_interval' => 3600,

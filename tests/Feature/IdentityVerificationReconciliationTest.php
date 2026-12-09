@@ -20,7 +20,6 @@ use App\Models\IdentityVerificationCredit;
 use App\Jobs\ReconcileIdentityVerification;
 use App\Models\IdentityVerificationAttempt;
 use App\Models\IdentityVerificationBinding;
-use Illuminate\Support\Facades\RateLimiter;
 use App\Services\IdentityVerificationService;
 use App\Services\IdentityVerificationDecisionSync;
 use App\Services\IdentityVerificationReconciliation;
@@ -37,6 +36,7 @@ beforeEach(function (): void {
         'identity-verification.didit.workflow' => '22222222-3333-4444-8555-666666666666',
         'identity-verification.didit.application_id' => '11111111-2222-4333-8444-555555555555',
         'identity-verification.reconciliation.enabled' => true,
+        'identity-verification.reconciliation.cache_store' => 'array',
     ]);
 });
 
@@ -120,8 +120,11 @@ it('fails closed for missing provider configuration, unsafe queues and non-share
     Http::assertNothingSent();
 })->with([
     [['queue.default' => 'sync']], [['queue.default' => 'null']],
-    [['identity-verification.didit.key' => null]], [['cache.default' => 'file']], [['cache.limiter' => 'file']],
-    [['cache.default' => 'database']],
+    [['identity-verification.didit.key' => null]],
+    [['identity-verification.reconciliation.cache_store' => 'file']],
+    [['identity-verification.reconciliation.cache_store' => 'missing-store']],
+    [['identity-verification.reconciliation.cache_store' => null]],
+    [['identity-verification.reconciliation.cache_store' => 'database']],
 ]);
 
 it('previews without leases, queued jobs or outbound calls', function (): void {
@@ -452,8 +455,9 @@ it('registers one non-overlapping minute dispatcher that remains inert with the 
 it('does not lose a database-backed budget when the surrounding account transaction rolls back', function (): void {
     config([
         'database.connections.reconciliation_cache_test' => ['driver' => 'sqlite', 'database' => ':memory:'],
-        'cache.default' => 'reconciliation_cache_test',
-        'cache.limiter' => null,
+        'cache.default' => 'database',
+        'cache.limiter' => 'file',
+        'identity-verification.reconciliation.cache_store' => 'reconciliation_cache_test',
         'cache.stores.reconciliation_cache_test' => [
             'driver' => 'database', 'connection' => 'reconciliation_cache_test', 'table' => 'cache',
             'lock_connection' => null, 'lock_table' => 'cache_locks',
@@ -470,8 +474,6 @@ it('does not lose a database-backed budget when the surrounding account transact
         $table->string('owner');
         $table->integer('expiration');
     });
-    RateLimiter::clearResolvedInstance(Illuminate\Cache\RateLimiter::class);
-    app()->forgetInstance(Illuminate\Cache\RateLimiter::class);
     $budget = resolve(DiditDecisionBudget::class);
     try {
         expect(DiditDecisionBudget::available())->toBeTrue();
