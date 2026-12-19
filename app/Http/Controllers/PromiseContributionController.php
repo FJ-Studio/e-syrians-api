@@ -13,10 +13,12 @@ use Illuminate\Database\Eloquent\Builder;
 use App\Enums\Promises\ContributionStatus;
 use App\Models\Promises\PromiseContribution;
 use Illuminate\Validation\ValidationException;
+use App\Contracts\PromiseEditorialServiceContract;
 use App\Http\Resources\PromiseContributionResource;
 use App\Contracts\PromiseContributionServiceContract;
 use App\Http\Requests\Promises\ListContributionsRequest;
 use App\Http\Requests\Promises\WriteContributionRequest;
+use App\Http\Requests\Promises\DecideContributionRequest;
 
 final class PromiseContributionController extends Controller
 {
@@ -94,6 +96,20 @@ final class PromiseContributionController extends Controller
         return $this->detail($item);
     }
 
+    public function decide(DecideContributionRequest $request, PromiseEditorialServiceContract $editorial, string $uuid): JsonResponse
+    {
+        $item = $editorial->decide(
+            $this->actor($request),
+            $uuid,
+            (int) $request->validated('expected_version'),
+            $request->outcome(),
+            $request->validated('reason'),
+            $request->validated('directory_resolutions', []),
+        );
+
+        return $this->detail($item);
+    }
+
     /** @return Builder<PromiseContribution> */
     private function owned(User $actor): Builder
     {
@@ -131,7 +147,12 @@ final class PromiseContributionController extends Controller
     private function showFrom(Builder $query, string $uuid): JsonResponse
     {
         $item = $query->where('uuid', $uuid)
-            ->with(['submitter', 'promise', 'updateTarget', 'latestRevision.editor', 'latestRevision.decision'])
+            ->with([
+                'submitter', 'promise', 'updateTarget', 'latestRevision.editor',
+                'latestRevision.decision.publishedPromiseRevision.promise',
+                'latestRevision.decision.publishedUpdateRevision.timelineUpdate',
+                'latestRevision.decision.directoryMap',
+            ])
             ->first();
         abort_if($item === null, 404);
 

@@ -197,7 +197,7 @@ it('allows own reads, isolates other owners and exposes only private reviewer su
     $this->getJson('/editorial/promise-contributions?state=draft')->assertOk()
         ->assertJsonPath('data.contributions.0.id', $working);
     $this->getJson('/editorial/promise-contributions?per_page=101')->assertUnprocessable();
-    $this->postJson("/editorial/promise-contributions/$id/approve", ['expected_version' => 1])->assertNotFound();
+    $this->postJson("/editorial/promise-contributions/$id/unpublish", ['expected_version' => 1])->assertNotFound();
 });
 
 it('preserves prior version decisions when changes are requested and requires a new version before resubmission', function (): void {

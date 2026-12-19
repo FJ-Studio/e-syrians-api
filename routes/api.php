@@ -382,7 +382,7 @@ Route::prefix('feature-requests')->group(function (): void {
 
 /*
 |--------------------------------------------------------------------------
-| Promise Tracker — private contributions only
+| Promise Tracker — private contributions and editorial publication
 |--------------------------------------------------------------------------
 */
 Route::name('promise-tracker.')
@@ -411,6 +411,8 @@ Route::name('promise-tracker.')
             Route::middleware(['throttle:20,1,promise_editorial_writes', 'recaptcha'])->group(function (): void {
                 Route::post('/promises', 'store')->name('working.store');
                 Route::patch('/promises/{uuid}', 'editWorkingPromise')->whereUuid('uuid')->name('working.edit');
+                Route::post('/promise-contributions/{uuid}/{decision}', 'decide')->whereUuid('uuid')
+                    ->whereIn('decision', ['approve', 'reject', 'request-changes'])->name('decide');
             });
         });
     });

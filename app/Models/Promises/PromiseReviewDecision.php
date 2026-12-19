@@ -8,6 +8,7 @@ use LogicException;
 use App\Models\User;
 use App\Enums\Promises\ReviewOutcome;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Database\Factories\Promises\PromiseReviewDecisionFactory;
@@ -39,6 +40,24 @@ class PromiseReviewDecision extends Model
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reviewed_by');
+    }
+
+    /** @return HasOne<PromiseRevision, $this> */
+    public function publishedPromiseRevision(): HasOne
+    {
+        return $this->hasOne(PromiseRevision::class, 'approved_review_id');
+    }
+
+    /** @return HasOne<PromiseUpdateRevision, $this> */
+    public function publishedUpdateRevision(): HasOne
+    {
+        return $this->hasOne(PromiseUpdateRevision::class, 'approved_review_id');
+    }
+
+    /** @return HasOne<PromiseReviewDirectoryMap, $this> */
+    public function directoryMap(): HasOne
+    {
+        return $this->hasOne(PromiseReviewDirectoryMap::class, 'review_id');
     }
 
     protected static function booted(): void

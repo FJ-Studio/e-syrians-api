@@ -43,6 +43,20 @@ it('upgrades rolls back and reapplies only the additive promise tables', functio
         $audit->up();
         expect(Schema::hasTable('promise_contribution_events'))->toBeTrue()
             ->and($connection->table('users')->count())->toBe(1);
+
+        $review = require database_path('migrations/2026_12_19_000004_add_promise_review_publication_storage.php');
+        $review->up();
+        expect(Schema::hasTable('promise_review_directory_maps'))->toBeTrue()
+            ->and(Schema::hasTable('promise_summary_refresh_requests'))->toBeTrue()
+            ->and(Schema::hasColumn('promise_update_revisions', 'source'))->toBeTrue();
+        $review->down();
+        expect(Schema::hasTable('promise_review_directory_maps'))->toBeFalse()
+            ->and(Schema::hasTable('promise_summary_refresh_requests'))->toBeFalse()
+            ->and(Schema::hasColumn('promise_update_revisions', 'source'))->toBeFalse()
+            ->and(Schema::hasTable('promise_update_revisions'))->toBeTrue()
+            ->and(Schema::hasTable('promise_contribution_events'))->toBeTrue();
+        $review->up();
+        expect(Schema::hasColumn('promise_update_revisions', 'source'))->toBeTrue();
     } finally {
         Schema::swap($original);
         $connection->disconnect();

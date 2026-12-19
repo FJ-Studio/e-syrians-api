@@ -7,7 +7,6 @@ namespace App\Http\Resources;
 use App\Models\User;
 use Illuminate\Http\Request;
 use App\Enums\Promises\ContributionKind;
-use App\Enums\Promises\ContributionStatus;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /** @mixin \App\Models\Promises\PromiseContribution */
@@ -22,6 +21,8 @@ final class PromiseContributionResource extends JsonResource
     {
         $revision = $this->latestRevision;
         $decision = $this->detail ? $revision?->decision : null;
+        $publishedPromise = $decision?->publishedPromiseRevision;
+        $publishedUpdate = $decision?->publishedUpdateRevision;
         $payload = $this->detail ? ($revision?->getAttribute('payload') ?? []) : [];
         $kind = $this->resource->getAttribute('kind');
         $state = $this->resource->getAttribute('status');
@@ -32,8 +33,8 @@ final class PromiseContributionResource extends JsonResource
             'state' => $state->value,
             'version' => $revision?->getAttribute('version'),
             'author' => $this->actor($this->submitter),
-            'promise_id' => $this->promise?->getAttribute('uuid'),
-            'update_id' => $this->updateTarget?->getAttribute('uuid'),
+            'promise_id' => ($this->promise ?? $publishedPromise?->promise)?->getAttribute('uuid'),
+            'update_id' => ($this->updateTarget ?? $publishedUpdate?->timelineUpdate)?->getAttribute('uuid'),
             'submitted_at' => $revision?->getAttribute('submitted_at')?->toISOString(),
             'updated_at' => $revision?->getAttribute('updated_at')?->toISOString(),
             ...($this->detail ? [
@@ -44,10 +45,13 @@ final class PromiseContributionResource extends JsonResource
                     'reason' => $decision->getAttribute('private_reason'),
                     'decided_at' => $decision->getAttribute('decided_at')->toISOString(),
                 ],
+                ...($decision?->directoryMap === null ? [] : [
+                    'resolved_directory' => $decision->directoryMap->getAttribute('resolved_uuids'),
+                ]),
                 ...($kind === ContributionKind::TimelineUpdate ? [
                     'original_language' => $payload['original_language'] ?? null,
                     'body' => $payload['body'] ?? null,
-                    ...($state !== ContributionStatus::Approved ? ['published_at' => null] : []),
+                    'published_at' => $publishedUpdate?->getAttribute('published_at')?->toISOString(),
                 ] : []),
             ] : []),
         ];

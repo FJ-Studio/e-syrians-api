@@ -55,6 +55,8 @@ use App\Contracts\FeatureRequestServiceContract;
 use Illuminate\Auth\Notifications\ResetPassword;
 use App\Contracts\AccountDeletionServiceContract;
 use App\Contracts\IdentitySandboxServiceContract;
+use App\Contracts\PromiseEditorialServiceContract;
+use App\Services\Promises\PromiseEditorialService;
 use SocialiteProviders\Manager\SocialiteWasCalled;
 use App\Contracts\PromiseContributionServiceContract;
 use App\Services\NotificationDeliverySettingsService;
@@ -82,6 +84,7 @@ class AppServiceProvider extends ServiceProvider
         PollServiceContract::class => PollService::class,
         ProfileServiceContract::class => ProfileService::class,
         PromiseContributionServiceContract::class => PromiseContributionService::class,
+        PromiseEditorialServiceContract::class => PromiseEditorialService::class,
         ReportServiceContract::class => ReportService::class,
         StatsServiceContract::class => StatsService::class,
         UserPollServiceContract::class => UserPollService::class,

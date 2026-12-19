@@ -16,6 +16,7 @@ class PromiseUpdateRevision extends ApprovedPromiseRecord
     {
         return [
             'version' => 'integer',
+            'source' => 'array',
             'visible_from_version' => 'integer',
             'visible_until_version' => 'integer',
             'published_at' => 'immutable_datetime',
