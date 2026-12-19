@@ -22,11 +22,13 @@ use App\Http\Controllers\RecoveryCodeController;
 use App\Http\Controllers\VerificationController;
 use App\Http\Controllers\SecurityEventController;
 use App\Http\Controllers\FeatureRequestController;
+use App\Http\Middleware\RequirePromiseContributor;
 use App\Http\Controllers\AccountDeletionController;
 use App\Http\Controllers\IdentitySandboxController;
 use App\Http\Controllers\DonationSettingsController;
 use App\Http\Middleware\RequireCommunityVerification;
 use App\Http\Controllers\SuspiciousActivityController;
+use App\Http\Controllers\PromiseContributionController;
 use App\Http\Controllers\IdentityVerificationController;
 use App\Http\Middleware\EnsureAccountNotPendingDeletion;
 use App\Http\Controllers\NotificationPreferenceController;
@@ -377,6 +379,41 @@ Route::prefix('feature-requests')->group(function (): void {
     Route::get('/{featureRequest}', [FeatureRequestController::class, 'show'])
         ->whereNumber('featureRequest');
 });
+
+/*
+|--------------------------------------------------------------------------
+| Promise Tracker — private contributions only
+|--------------------------------------------------------------------------
+*/
+Route::name('promise-tracker.')
+    ->controller(PromiseContributionController::class)
+    ->middleware(['auth:sanctum', EnsureAccountNotPendingDeletion::class, 'cache.headers:private;no_store'])
+    ->group(function (): void {
+        Route::middleware('throttle:60,1,promise_contribution_reads')->group(function (): void {
+            Route::get('/users/promise-contributions', 'mine')->name('mine');
+            Route::get('/promise-contributions/{uuid}', 'show')->whereUuid('uuid')->name('show');
+        });
+
+        Route::middleware([RequirePromiseContributor::class, 'throttle:20,1,promise_contribution_writes', 'recaptcha'])->group(function (): void {
+            Route::post('/promise-submissions', 'store')->name('store');
+            Route::post('/promise-directory-submissions', 'storeDirectoryProposal')->name('directory.store');
+            Route::patch('/promise-contributions/{uuid}', 'edit')->whereUuid('uuid')->name('edit');
+            Route::post('/promise-contributions/{uuid}/submit', 'submit')->whereUuid('uuid')->name('submit');
+            Route::post('/promises/{uuid}/updates', 'storeTimelineUpdate')->whereUuid('uuid')->name('timeline.store');
+        });
+
+        Route::prefix('editorial')->name('editorial.')->middleware('role:admin')->group(function (): void {
+            Route::middleware('throttle:60,1,promise_editorial_reads')->group(function (): void {
+                Route::get('/promise-contributions', 'queue')->name('queue');
+                Route::get('/promise-contributions/{uuid}', 'showForReview')->whereUuid('uuid')->name('show');
+                Route::get('/promises/{uuid}', 'showWorkingPromise')->whereUuid('uuid')->name('working.show');
+            });
+            Route::middleware(['throttle:20,1,promise_editorial_writes', 'recaptcha'])->group(function (): void {
+                Route::post('/promises', 'store')->name('working.store');
+                Route::patch('/promises/{uuid}', 'editWorkingPromise')->whereUuid('uuid')->name('working.edit');
+            });
+        });
+    });
 
 /*
 |--------------------------------------------------------------------------

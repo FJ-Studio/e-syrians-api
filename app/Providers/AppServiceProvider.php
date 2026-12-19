@@ -56,8 +56,11 @@ use Illuminate\Auth\Notifications\ResetPassword;
 use App\Contracts\AccountDeletionServiceContract;
 use App\Contracts\IdentitySandboxServiceContract;
 use SocialiteProviders\Manager\SocialiteWasCalled;
+use App\Contracts\PromiseContributionServiceContract;
 use App\Services\NotificationDeliverySettingsService;
+use App\Services\Promises\PromiseContributionService;
 use SocialiteProviders\Apple\Provider as AppleProvider;
+use Laravel\Nightwatch\Records\Request as NightwatchRequest;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -78,6 +81,7 @@ class AppServiceProvider extends ServiceProvider
         PasswordServiceContract::class => PasswordService::class,
         PollServiceContract::class => PollService::class,
         ProfileServiceContract::class => ProfileService::class,
+        PromiseContributionServiceContract::class => PromiseContributionService::class,
         ReportServiceContract::class => ReportService::class,
         StatsServiceContract::class => StatsService::class,
         UserPollServiceContract::class => UserPollService::class,
@@ -98,6 +102,15 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Nightwatch::redactRequests([DiditWebhookTelemetry::class, 'redact']);
+        Nightwatch::redactRequests(static function (NightwatchRequest $record): void {
+            if (str_starts_with($record->routeName, 'promise-tracker.')) {
+                // Unpublished submissions and review drafts are not telemetry.
+                $record->payload->replace([]);
+                $record->files->replace([]);
+                $record->headers->replace([]);
+                $record->url = explode('?', $record->url, 2)[0];
+            }
+        });
         RateLimiter::for('didit-webhooks', static function (Request $request): Limit {
             return Limit::perMinute(max(1, (int) config('identity-verification.didit.webhook_rate_limit', 1200)))
                 ->by('didit-webhooks:'.$request->ip())

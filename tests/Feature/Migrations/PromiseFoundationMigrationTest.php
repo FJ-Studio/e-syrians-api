@@ -33,6 +33,16 @@ it('upgrades rolls back and reapplies only the additive promise tables', functio
         $publications->up();
         expect(Schema::hasTable('promise_update_revisions'))->toBeTrue()
             ->and($connection->table('users')->count())->toBe(1);
+
+        $audit = require database_path('migrations/2026_12_19_000003_create_promise_contribution_events.php');
+        $audit->up();
+        expect(Schema::hasTable('promise_contribution_events'))->toBeTrue();
+        $audit->down();
+        expect(Schema::hasTable('promise_contribution_events'))->toBeFalse()
+            ->and(Schema::hasTable('promise_contribution_revisions'))->toBeTrue();
+        $audit->up();
+        expect(Schema::hasTable('promise_contribution_events'))->toBeTrue()
+            ->and($connection->table('users')->count())->toBe(1);
     } finally {
         Schema::swap($original);
         $connection->disconnect();
