@@ -20,12 +20,19 @@ use App\Contracts\PromiseContributionServiceContract;
 
 final readonly class PromiseContributionService implements PromiseContributionServiceContract
 {
-    public function __construct(private ContributionPayload $payloads, private PromiseDeadlinePolicy $deadlines)
-    {
+    public function __construct(
+        private ContributionPayload $payloads,
+        private PromiseDeadlinePolicy $deadlines,
+        private PromiseAssessmentEvidence $assessmentEvidence,
+    ) {
     }
 
     public function create(User $actor, ContributionKind $kind, array $input): PromiseContribution
     {
+        if ($kind->isEditorialProposal()) {
+            throw new LogicException('An editorial proposal must be staged against a published version.');
+        }
+
         return DB::transaction(fn (): PromiseContribution => $this->createContribution($actor, $kind, $input));
     }
 
@@ -46,9 +53,25 @@ final readonly class PromiseContributionService implements PromiseContributionSe
 
     public function stageDeadlineRevision(User $actor, string $promiseUuid, int $expectedPublicVersion, array $input): PromiseContribution
     {
+        return $this->stageEditorialProposal($actor, $promiseUuid, $expectedPublicVersion, ContributionKind::DeadlineRevision, $input);
+    }
+
+    public function stageAssessment(User $actor, string $promiseUuid, int $expectedPublicVersion, array $input): PromiseContribution
+    {
+        return $this->stageEditorialProposal($actor, $promiseUuid, $expectedPublicVersion, ContributionKind::Assessment, $input);
+    }
+
+    /** @param array<string, mixed> $input */
+    private function stageEditorialProposal(
+        User $actor,
+        string $promiseUuid,
+        int $expectedPublicVersion,
+        ContributionKind $kind,
+        array $input,
+    ): PromiseContribution {
         abort_unless($actor->hasRole('admin') && ! $actor->hasPendingDeletion(), 403);
 
-        return DB::transaction(function () use ($actor, $promiseUuid, $expectedPublicVersion, $input): PromiseContribution {
+        return DB::transaction(function () use ($actor, $promiseUuid, $expectedPublicVersion, $kind, $input): PromiseContribution {
             $promise = Promise::query()->where('uuid', $promiseUuid)->lockForUpdate()->firstOrFail();
             $current = $promise->publicVersions()->latest('version')->lockForUpdate()->first();
             if ($promise->getAttribute('publication_status') !== PublicationStatus::Published
@@ -56,9 +79,13 @@ final readonly class PromiseContributionService implements PromiseContributionSe
                 throw new PromiseContributionConflict('promise_publication_conflict');
             }
 
-            $kind = ContributionKind::DeadlineRevision;
             $payload = $this->payloads->validate($kind, [...$input, 'base_public_version' => $expectedPublicVersion], complete: true);
-            $this->deadlines->validateChange($current->revision()->sharedLock()->firstOrFail(), $payload);
+            $revision = $current->revision()->sharedLock()->firstOrFail();
+            match ($kind) {
+                ContributionKind::DeadlineRevision => $this->deadlines->validateChange($revision, $payload),
+                ContributionKind::Assessment => $this->assessmentEvidence->existing($revision, $payload['evidence_source_ids'] ?? []),
+                default => throw new LogicException('Unsupported editorial proposal.'),
+            };
 
             return $this->createVersionOne($actor, $kind, $payload, $promise, submit: true);
         }, attempts: 3);
@@ -70,11 +97,11 @@ final readonly class PromiseContributionService implements PromiseContributionSe
             $contribution = $this->lockOwned($actor, $uuid, $editorial);
             $current = $this->requireVersion($contribution, $expectedVersion);
             $status = $contribution->getAttribute('status');
-            if ($status === ContributionStatus::Rejected || $contribution->getAttribute('kind') === ContributionKind::DeadlineRevision) {
+            $kind = $contribution->getAttribute('kind');
+            if ($status === ContributionStatus::Rejected || $kind->isEditorialProposal()) {
                 throw new PromiseContributionConflict('promise_invalid_review_transition');
             }
 
-            $kind = $contribution->getAttribute('kind');
             $complete = in_array($status, [ContributionStatus::PendingReview, ContributionStatus::Approved], true);
             $previous = $current->getAttribute('payload');
             $payload = $this->payloads->validate($kind, array_replace($previous, $changes), $complete);
@@ -101,7 +128,7 @@ final readonly class PromiseContributionService implements PromiseContributionSe
         return DB::transaction(function () use ($actor, $uuid, $expectedVersion): PromiseContribution {
             $contribution = $this->lockOwned($actor, $uuid);
             $revision = $this->requireVersion($contribution, $expectedVersion);
-            if ($contribution->getAttribute('kind') === ContributionKind::DeadlineRevision
+            if ($contribution->getAttribute('kind')->isEditorialProposal()
                 || ! in_array($contribution->getAttribute('status'), [ContributionStatus::Draft, ContributionStatus::ChangesRequested], true)
                 || $revision->getAttribute('submitted_at') !== null) {
                 throw new PromiseContributionConflict('promise_invalid_review_transition');

@@ -82,6 +82,18 @@ it('upgrades rolls back and reapplies only the additive promise tables', functio
         $deadlines->up();
         expect(Schema::hasTable('promise_deadline_changes'))->toBeTrue()
             ->and(Schema::hasColumn('promise_sources', 'is_deadline_evidence'))->toBeTrue();
+
+        $assessments = require database_path('migrations/2026_12_19_000007_create_promise_formal_assessments.php');
+        $assessments->up();
+        expect(Schema::hasTable('promise_formal_assessments'))->toBeTrue()
+            ->and(Schema::hasTable('promise_formal_assessment_evidence'))->toBeTrue();
+        $assessments->down();
+        expect(Schema::hasTable('promise_formal_assessments'))->toBeFalse()
+            ->and(Schema::hasTable('promise_formal_assessment_evidence'))->toBeFalse()
+            ->and(Schema::hasTable('promise_assessments'))->toBeTrue()
+            ->and(Schema::hasTable('promise_deadline_changes'))->toBeTrue();
+        $assessments->up();
+        expect(Schema::hasTable('promise_formal_assessment_evidence'))->toBeTrue();
     } finally {
         Schema::swap($original);
         $connection->disconnect();

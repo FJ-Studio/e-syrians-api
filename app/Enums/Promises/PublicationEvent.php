@@ -12,4 +12,5 @@ enum PublicationEvent: string
     case UpdateUnpublished = 'update_unpublished';
     case DeadlineCorrected = 'deadline_corrected';
     case DeadlineExtended = 'deadline_extended';
+    case AssessmentPublished = 'assessment_published';
 }

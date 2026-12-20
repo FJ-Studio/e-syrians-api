@@ -418,6 +418,8 @@ Route::name('promise-tracker.')
                     ->whereUuid('uuid')->name('promise.unpublish');
                 Route::post('/promises/{uuid}/deadline-revisions', 'stageDeadlineRevision')
                     ->whereUuid('uuid')->name('promise.deadline-revisions.store');
+                Route::post('/promises/{uuid}/assessments', 'stageAssessment')
+                    ->whereUuid('uuid')->name('promise.assessments.store');
                 Route::post('/promise-updates/{uuid}/unpublish', [PromiseTakedownController::class, 'timelineUpdate'])
                     ->whereUuid('uuid')->name('update.unpublish');
             });

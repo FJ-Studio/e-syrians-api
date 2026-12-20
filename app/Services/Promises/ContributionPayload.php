@@ -7,6 +7,7 @@ namespace App\Services\Promises;
 use Closure;
 use Illuminate\Validation\Rule;
 use App\Enums\Promises\DeadlineType;
+use App\Enums\Promises\AssessmentStatus;
 use App\Enums\Promises\ContributionKind;
 use Illuminate\Support\Facades\Validator;
 use App\Enums\Promises\ClassificationKind;
@@ -48,10 +49,15 @@ final class ContributionPayload
      */
     public function validate(ContributionKind $kind, array $data, bool $complete): array
     {
-        if ($kind === ContributionKind::Promise) {
+        $bounded = match ($kind) {
+            ContributionKind::Promise => ['sources', 'responsibles', 'directory_proposals', 'subject_ids', 'area_ids'],
+            ContributionKind::Assessment => ['evidence_source_ids', 'new_sources'],
+            default => [],
+        };
+        if ($bounded !== []) {
             // Laravel expands wildcard rules before validating a parent's max
             // count, so cap arrays before constructing the nested validator.
-            foreach (['sources', 'responsibles', 'directory_proposals', 'subject_ids', 'area_ids'] as $field) {
+            foreach ($bounded as $field) {
                 if (is_array($data[$field] ?? null) && count($data[$field]) > self::MAX_LIST_ITEMS) {
                     $this->invalid($field, 'This list accepts at most '.self::MAX_LIST_ITEMS.' entries.');
                 }
@@ -72,6 +78,16 @@ final class ContributionPayload
                 'announced_on' => ['required_if:payload.kind,extension', 'nullable', 'date_format:Y-m-d'],
                 ...$this->deadlineRules('required'),
                 'source' => ['required', 'array'],
+            ],
+            ContributionKind::Assessment => [
+                'base_public_version' => ['required', 'integer', 'min:1', 'max:4294967295'],
+                'status' => ['required', Rule::enum(AssessmentStatus::class)->except(AssessmentStatus::NotAssessed)],
+                'rationale' => $this->text(1, 2000),
+                'evidence_source_ids' => ['sometimes', 'array', 'list'],
+                'evidence_source_ids.*' => ['required', 'uuid', 'distinct:ignore_case'],
+                'new_sources' => ['sometimes', 'array', 'list'],
+                'new_sources.*' => ['required', $this->objectRule($this->sourceRules())],
+                ...$this->nested('new_sources.*', $this->sourceRules()),
             ],
             default => $this->directoryRules($kind, bundled: false),
         };
@@ -124,6 +140,11 @@ final class ContributionPayload
         } elseif ($kind === ContributionKind::DeadlineRevision) {
             $this->validateDeadline($data['deadline']);
             $this->validateNested($data['source'], $this->sourceRules(), 'source');
+        } elseif ($kind === ContributionKind::Assessment) {
+            $count = count($data['evidence_source_ids'] ?? []) + count($data['new_sources'] ?? []);
+            if ($count === 0 || $count > self::MAX_LIST_ITEMS) {
+                $this->invalid('evidence_source_ids', 'Cite between 1 and '.self::MAX_LIST_ITEMS.' existing or new evidence sources.');
+            }
         } elseif ($kind === ContributionKind::OfficeTerm) {
             $this->validateOfficeTerm($data, [], '');
         }

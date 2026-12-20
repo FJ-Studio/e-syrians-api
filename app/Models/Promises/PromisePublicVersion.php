@@ -7,8 +7,10 @@ namespace App\Models\Promises;
 use LogicException;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
+use App\Enums\Promises\AssessmentStatus;
 use App\Enums\Promises\PublicationEvent;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -58,6 +60,34 @@ class PromisePublicVersion extends Model
         return $this->belongsTo(PromiseUpdate::class, 'takedown_update_id');
     }
 
+    /** @return HasOne<PromiseFormalAssessment, $this> */
+    public function formalAssessment(): HasOne
+    {
+        return $this->hasOne(PromiseFormalAssessment::class, 'public_version_id');
+    }
+
+    /**
+     * The latest verdict known at this public snapshot, only for its own
+     * promise revision. Timeline-only changes can retain an assessment;
+     * revising the promise or its deadline requires a new assessment.
+     *
+     * @return Builder<PromiseFormalAssessment>
+     */
+    public function assessmentAsOf(): Builder
+    {
+        return PromiseFormalAssessment::query()
+            ->where('promise_revision_id', $this->getAttribute('promise_revision_id'))
+            ->whereIn('public_version_id', self::query()->publiclyVisible()
+                ->where('promise_id', $this->getAttribute('promise_id'))
+                ->where('version', '<=', $this->getAttribute('version'))->select('id'))
+            ->latest('public_version_id');
+    }
+
+    public function assessmentStatus(): AssessmentStatus
+    {
+        return $this->assessmentAsOf()->first()?->getAttribute('status') ?? AssessmentStatus::NotAssessed;
+    }
+
     /** @param Builder<self> $query */
     protected function scopePubliclyVisible(Builder $query): void
     {
@@ -75,12 +105,13 @@ class PromisePublicVersion extends Model
     protected function scopeSafeForSummary(Builder $query): void
     {
         $query->publiclyVisible()->whereNotExists(static fn (QueryBuilder $later) => self::laterVersions($later)
-            ->whereIn('later_version.event', [
-                PublicationEvent::PromiseUnpublished->value,
-                PublicationEvent::UpdateUnpublished->value,
-                PublicationEvent::DeadlineCorrected->value,
-                PublicationEvent::DeadlineExtended->value,
-            ]));
+            ->where(static fn (QueryBuilder $changes) => $changes
+                ->whereColumn('later_version.promise_revision_id', '!=', 'promise_public_versions.promise_revision_id')
+                ->orWhereIn('later_version.event', [
+                    PublicationEvent::PromiseUnpublished->value,
+                    PublicationEvent::UpdateUnpublished->value,
+                    PublicationEvent::AssessmentPublished->value,
+                ])));
     }
 
     private static function laterVersions(QueryBuilder $query): QueryBuilder

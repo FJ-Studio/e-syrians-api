@@ -12,4 +12,13 @@ enum ContributionKind: string
     case OfficeTerm = 'office_term';
     case TimelineUpdate = 'timeline_update';
     case DeadlineRevision = 'deadline_revision';
+    case Assessment = 'assessment';
+
+    public function isEditorialProposal(): bool
+    {
+        return match ($this) {
+            self::DeadlineRevision, self::Assessment => true,
+            default => false,
+        };
+    }
 }

@@ -8,6 +8,7 @@ use LogicException;
 use App\Models\Promises\Promise;
 use App\Models\Promises\PromiseSource;
 use Illuminate\Database\Eloquent\Model;
+use App\Enums\Promises\AssessmentStatus;
 use App\Enums\Promises\ContributionKind;
 use App\Enums\Promises\PublicationEvent;
 use App\Models\Promises\PromiseRevision;
@@ -28,6 +29,7 @@ final readonly class PromisePublisher
         private PromiseDirectoryPublisher $directory,
         private PromiseDeadlinePolicy $deadlines,
         private PromiseSummaryInvalidation $summaryInvalidation,
+        private PromiseAssessmentEvidence $assessmentEvidence,
     ) {
     }
 
@@ -48,6 +50,7 @@ final readonly class PromisePublisher
             ContributionKind::Promise => $this->publishPromise($contribution, $review, $payload, $resolutions, $previous),
             ContributionKind::TimelineUpdate => $this->publishUpdate($contribution, $review, $payload, $resolutions, $previous),
             ContributionKind::DeadlineRevision => $this->publishDeadlineRevision($contribution, $review, $payload, $resolutions),
+            ContributionKind::Assessment => $this->publishAssessment($contribution, $review, $payload, $resolutions),
             default => $this->directory->publishStandalone($review, $payload, $resolutions, $previous),
         };
     }
@@ -112,6 +115,11 @@ final readonly class PromisePublisher
         $this->applyClassifications($revision, $payload);
 
         $this->advance($promise, $revision, $current, $review, PublicationEvent::PromisePublished);
+        if ($current !== null) {
+            // A new body revision can invalidate a previous formal assessment
+            // and any summary based on it.
+            $this->summaryInvalidation->through($current);
+        }
         if (! $promise->update(['publication_status' => PublicationStatus::Published])) {
             throw new LogicException('The promise publication state was not saved.');
         }
@@ -183,6 +191,58 @@ final readonly class PromisePublisher
             $kind === DeadlineChangeKind::Correction ? PublicationEvent::DeadlineCorrected : PublicationEvent::DeadlineExtended,
             $payload['reason'],
         );
+        $this->summaryInvalidation->through($current);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @param array<string, string|null> $resolutions
+     */
+    private function publishAssessment(
+        PromiseContribution $contribution,
+        PromiseReviewDecision $review,
+        array $payload,
+        array $resolutions,
+    ): void {
+        if ($resolutions !== []) {
+            throw ValidationException::withMessages(['directory_resolutions' => 'An assessment does not change the directory.']);
+        }
+        $promise = $this->lockPublishedPromise((int) $contribution->getAttribute('promise_id'));
+        $current = $this->currentPublicVersion($promise);
+        if ($current->getAttribute('version') !== (int) $payload['base_public_version']) {
+            throw new PromiseContributionConflict('promise_publication_conflict');
+        }
+        $revision = $current->revision()->sharedLock()->firstOrFail();
+        $existing = $this->assessmentEvidence->existing($revision, $payload['evidence_source_ids'] ?? []);
+        $version = $this->advance($promise, $revision, $current, $review, PublicationEvent::AssessmentPublished);
+        $assessment = $version->formalAssessment()->create([
+            'promise_revision_id' => $revision->getKey(),
+            'base_public_version_id' => $current->getKey(),
+            'approved_review_id' => $review->getKey(),
+            'assessed_by' => $review->getAttribute('reviewed_by'),
+            'status' => AssessmentStatus::from($payload['status']),
+            'rationale' => $payload['rationale'],
+            'assessed_at' => $review->getAttribute('decided_at'),
+        ]);
+        $this->requireSaved($assessment);
+
+        $position = 0;
+        foreach ($existing as $source) {
+            $this->requireSaved($assessment->evidence()->create([
+                ...$source->only(['url', 'publisher', 'language', 'excerpt', 'video_offset_seconds', 'published_on', 'captured_at']),
+                'promise_revision_id' => $revision->getKey(),
+                'promise_source_id' => $source->getKey(),
+                'position' => ++$position,
+            ]));
+        }
+        foreach ($payload['new_sources'] ?? [] as $source) {
+            $this->requireSaved($assessment->evidence()->create([
+                ...$this->source($source, $review, 'language'),
+                'promise_revision_id' => $revision->getKey(),
+                'position' => ++$position,
+            ]));
+        }
+
         $this->summaryInvalidation->through($current);
     }
 
