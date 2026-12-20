@@ -8,6 +8,7 @@ use LogicException;
 use App\Enums\Promises\ReviewOutcome;
 use Illuminate\Database\Eloquent\Model;
 use App\Enums\Promises\ContributionKind;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 abstract class ApprovedPromiseRecord extends Model
@@ -18,6 +19,14 @@ abstract class ApprovedPromiseRecord extends Model
     public function approvedReview(): BelongsTo
     {
         return $this->belongsTo(PromiseReviewDecision::class, 'approved_review_id');
+    }
+
+    /** @param Builder<static> $query */
+    protected function scopeHumanApproved(Builder $query): void
+    {
+        $query->whereHas('approvedReview', static fn (Builder $review) => $review
+            ->where('outcome', ReviewOutcome::Approve->value)
+            ->whereHas('revision', static fn (Builder $input) => $input->whereNotNull('submitted_at')));
     }
 
     /** @return list<ContributionKind> */

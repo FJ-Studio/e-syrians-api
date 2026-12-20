@@ -103,7 +103,7 @@ it('publishes exactly the approved promise version with its evidence, attributed
         ->and($snapshot['starts_on'])->toBe('2026-01-01');
     $this->assertDatabaseHas('promise_summary_refresh_requests', ['public_version_id' => $public->id]);
     $this->assertDatabaseCount('promise_summaries', 0);
-    $this->getJson('/promises')->assertNotFound();
+    $this->getJson('/promises')->assertOk()->assertJsonPath('data.total', 1);
     $this->postJson($path, ['expected_version' => 2])->assertConflict()
         ->assertJsonPath('data.code', 'promise_invalid_review_transition');
     $this->assertDatabaseCount('promise_review_decisions', 1);

@@ -1,0 +1,43 @@
+# Promise Tracker — Step 5 public reads
+
+All routes are guest-readable, use the normal API JSON envelope, and return
+only approved public records. Public IDs are UUIDs. Successful responses
+are not cached, so takedowns apply to subsequent requests.
+
+| GET route | Data |
+| --- | --- |
+| `/promises` | Published promises, original-language excerpts, recorded deadlines, assessment status, responsibilities and approved update counts |
+| `/promises/{uuid}` | Current approved text, sources, classifications, original/current deadlines, formal assessment and evidence, public attribution, saved summary |
+| `/promises/{uuid}/updates` | Current approved text updates and attribution, oldest published first |
+| `/promises/{uuid}/history` | Published revisions, deadline corrections/extensions and formal assessments, newest public version first |
+| `/promises/officials`, `/promises/institutions` | Approved directories, searchable by name |
+| `/promises/officials/{uuid}`, `/promises/institutions/{uuid}` | Approved directory entry, attribution and paginated office terms |
+| `/promises/options` | Public assessment/deadline/sort codes and paginated subject and area options |
+
+Paginated reads return `current_page`, `last_page`, `per_page` and `total`.
+`per_page` defaults to 25 and is bounded to 100. Options use independent
+`subject_page` and `area_page` parameters. The promise list accepts `q`
+(literal search over the current approved title and text), `official_id`,
+`institution_id`, `subject_id`, `area_id`, `assessment`, `deadline_state`
+(`dated` or `undated`), `sort` (`newest` or `oldest`), `page`, and
+`per_page`. Filters combine with AND. Order is based on first publication
+with a UUID tie-breaker; edits and timeline posts do not bump a promise.
+Derived deadline states, date-window filters (`from`, `to`) and the calendar
+endpoint belong to Step 6.
+
+Responsibility uses the approved historical office/official snapshot.
+Attribution is separate: contributor, editor when applicable, and approver,
+with public names and UUIDs only. Deleted accounts use the localized
+deleted-user label. Pending/rejected content and private moderation notes
+are not exposed; taken-down promises return 404 for detail, timeline and
+history, and taken-down updates disappear from timeline and counts.
+
+`Accept-Language` selects Arabic, English or Kurdish presentation, with the
+configured supported fallback for missing or unsupported requests.
+`original` always remains in the submitted language. `current_summary`
+shows only a saved summary for the selected language, with freshness,
+generation time and the public version it covers. If older source material
+is still public and unchanged, a saved summary may be returned as stale
+after an additive update. If there is no safe summary, its text is null and
+the response explicitly points to the original. Reads never generate,
+refresh or enqueue summaries.

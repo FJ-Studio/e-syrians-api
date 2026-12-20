@@ -138,7 +138,7 @@ it('audits a private bundled draft, edit, submission and pending replacement wit
         'promise_officials', 'promise_institutions', 'promise_office_terms', 'promise_summaries', 'promise_review_decisions'] as $table) {
         $this->assertDatabaseCount($table, 0);
     }
-    $this->getJson('/promises')->assertNotFound();
+    $this->getJson('/promises')->assertOk()->assertJsonPath('data.total', 0);
     Http::assertNothingSent();
 });
 
