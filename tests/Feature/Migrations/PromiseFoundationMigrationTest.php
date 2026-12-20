@@ -57,6 +57,18 @@ it('upgrades rolls back and reapplies only the additive promise tables', functio
             ->and(Schema::hasTable('promise_contribution_events'))->toBeTrue();
         $review->up();
         expect(Schema::hasColumn('promise_update_revisions', 'source'))->toBeTrue();
+
+        $takedown = require database_path('migrations/2026_12_19_000005_add_promise_takedown_storage.php');
+        $takedown->up();
+        expect(Schema::hasColumn('promise_public_versions', 'takedown_update_id'))->toBeTrue()
+            ->and(Schema::hasColumn('promise_summary_refresh_requests', 'cancelled_at'))->toBeTrue();
+        $takedown->down();
+        expect(Schema::hasColumn('promise_public_versions', 'takedown_update_id'))->toBeFalse()
+            ->and(Schema::hasColumn('promise_summary_refresh_requests', 'cancelled_at'))->toBeFalse()
+            ->and(Schema::hasColumn('promise_update_revisions', 'source'))->toBeTrue();
+        $takedown->up();
+        expect(Schema::hasColumn('promise_public_versions', 'takedown_update_id'))->toBeTrue()
+            ->and(Schema::hasColumn('promise_summary_refresh_requests', 'cancelled_at'))->toBeTrue();
     } finally {
         Schema::swap($original);
         $connection->disconnect();

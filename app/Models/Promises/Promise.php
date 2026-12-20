@@ -7,6 +7,7 @@ namespace App\Models\Promises;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use App\Enums\Promises\PublicationStatus;
+use Illuminate\Database\Eloquent\Builder;
 use Database\Factories\Promises\PromiseFactory;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
@@ -74,5 +75,11 @@ class Promise extends Model
     public function latestPublicVersion(): HasOne
     {
         return $this->hasOne(PromisePublicVersion::class)->latestOfMany('version');
+    }
+
+    /** @param Builder<self> $query */
+    protected function scopePubliclyVisible(Builder $query): void
+    {
+        $query->where('publication_status', PublicationStatus::Published->value);
     }
 }

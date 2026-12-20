@@ -25,6 +25,7 @@ use App\Http\Controllers\FeatureRequestController;
 use App\Http\Middleware\RequirePromiseContributor;
 use App\Http\Controllers\AccountDeletionController;
 use App\Http\Controllers\IdentitySandboxController;
+use App\Http\Controllers\PromiseTakedownController;
 use App\Http\Controllers\DonationSettingsController;
 use App\Http\Middleware\RequireCommunityVerification;
 use App\Http\Controllers\SuspiciousActivityController;
@@ -413,6 +414,10 @@ Route::name('promise-tracker.')
                 Route::patch('/promises/{uuid}', 'editWorkingPromise')->whereUuid('uuid')->name('working.edit');
                 Route::post('/promise-contributions/{uuid}/{decision}', 'decide')->whereUuid('uuid')
                     ->whereIn('decision', ['approve', 'reject', 'request-changes'])->name('decide');
+                Route::post('/promises/{uuid}/unpublish', [PromiseTakedownController::class, 'promise'])
+                    ->whereUuid('uuid')->name('promise.unpublish');
+                Route::post('/promise-updates/{uuid}/unpublish', [PromiseTakedownController::class, 'timelineUpdate'])
+                    ->whereUuid('uuid')->name('update.unpublish');
             });
         });
     });

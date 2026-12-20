@@ -6,6 +6,7 @@ namespace App\Models\Promises;
 
 use LogicException;
 use App\Enums\Promises\ContributionKind;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PromiseUpdateRevision extends ApprovedPromiseRecord
@@ -38,6 +39,12 @@ class PromiseUpdateRevision extends ApprovedPromiseRecord
     public function timelineUpdate(): BelongsTo
     {
         return $this->belongsTo(PromiseUpdate::class, 'promise_update_id');
+    }
+
+    /** @param Builder<self> $query */
+    protected function scopePubliclyVisible(Builder $query): void
+    {
+        $query->whereIn('promise_update_id', PromiseUpdate::query()->publiclyVisible()->select('id'));
     }
 
     protected function assertReviewTarget(PromiseContribution $contribution): void

@@ -11,12 +11,13 @@ use App\Enums\Promises\PublicationEvent;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 
 class PromisePublicVersion extends Model
 {
     protected $guarded = ['id'];
 
-    protected $hidden = ['id', 'promise_id', 'promise_revision_id', 'changed_by', 'actor', 'private_reason'];
+    protected $hidden = ['id', 'promise_id', 'promise_revision_id', 'changed_by', 'actor', 'private_reason', 'takedown_update_id', 'takenDownUpdate'];
 
     protected function casts(): array
     {
@@ -51,8 +52,52 @@ class PromisePublicVersion extends Model
         return $this->hasMany(PromiseSummary::class, 'public_version_id');
     }
 
+    /** @return BelongsTo<PromiseUpdate, $this> */
+    public function takenDownUpdate(): BelongsTo
+    {
+        return $this->belongsTo(PromiseUpdate::class, 'takedown_update_id');
+    }
+
+    /** @param Builder<self> $query */
+    protected function scopePubliclyVisible(Builder $query): void
+    {
+        $query->whereIn('promise_id', Promise::query()->publiclyVisible()->select('id'))
+            ->where('event', '!=', PublicationEvent::PromiseUnpublished->value);
+    }
+
+    /** @param Builder<self> $query */
+    protected function scopeCurrentOnPublishedPromise(Builder $query): void
+    {
+        $query->publiclyVisible()->whereNotExists(static fn (QueryBuilder $later) => self::laterVersions($later));
+    }
+
+    /** @param Builder<self> $query */
+    protected function scopeSafeForSummary(Builder $query): void
+    {
+        $query->publiclyVisible()->whereNotExists(static fn (QueryBuilder $later) => self::laterVersions($later)
+            ->whereIn('later_version.event', [PublicationEvent::PromiseUnpublished->value, PublicationEvent::UpdateUnpublished->value]));
+    }
+
+    private static function laterVersions(QueryBuilder $query): QueryBuilder
+    {
+        return $query->selectRaw('1')->from('promise_public_versions as later_version')
+            ->whereColumn('later_version.promise_id', 'promise_public_versions.promise_id')
+            ->whereColumn('later_version.version', '>', 'promise_public_versions.version');
+    }
+
     /** @return Builder<PromiseUpdateRevision> */
     public function timeline(): Builder
+    {
+        return $this->timelineForAudit()->publiclyVisible();
+    }
+
+    /**
+     * Historical intervals without the current takedown filters. Never use this
+     * query for a public response or summary input.
+     *
+     * @return Builder<PromiseUpdateRevision>
+     */
+    public function timelineForAudit(): Builder
     {
         $version = $this->getAttribute('version');
 
@@ -65,6 +110,12 @@ class PromisePublicVersion extends Model
 
     protected static function booted(): void
     {
+        static::creating(function (self $version): void {
+            if (($version->getAttribute('event') === PublicationEvent::UpdateUnpublished)
+                !== ($version->getAttribute('takedown_update_id') !== null)) {
+                throw new LogicException('An update takedown must identify exactly one timeline update.');
+            }
+        });
         static::updating(fn () => throw new LogicException('Public content versions are immutable.'));
     }
 }

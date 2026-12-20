@@ -127,7 +127,8 @@ final readonly class PromisePublisher
         } else {
             $update = $promise->updates()->whereKey($target)->lockForUpdate()->first();
             $openRevision = $update?->revisions()->whereNull('visible_until_version')->latest('version')->lockForUpdate()->first();
-            if ($update === null || $published === null || $openRevision === null || $published->getKey() !== $openRevision->getKey()) {
+            if ($update === null || $published === null || $openRevision === null || $published->getKey() !== $openRevision->getKey()
+                || $update->takedown()->lockForUpdate()->first() !== null) {
                 throw new PromiseContributionConflict('promise_publication_conflict');
             }
         }

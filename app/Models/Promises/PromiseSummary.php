@@ -7,6 +7,7 @@ namespace App\Models\Promises;
 use App\Enums\Promises\SummaryLocale;
 use App\Enums\Promises\SummaryStatus;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PromiseSummary extends Model
@@ -31,5 +32,13 @@ class PromiseSummary extends Model
     public function publicVersion(): BelongsTo
     {
         return $this->belongsTo(PromisePublicVersion::class, 'public_version_id');
+    }
+
+    /** @param Builder<self> $query */
+    protected function scopePubliclyDisplayable(Builder $query): void
+    {
+        $query->whereNull('invalidated_at')->whereNotNull('text')
+            ->whereIn('status', [SummaryStatus::Current->value, SummaryStatus::Stale->value])
+            ->whereIn('public_version_id', PromisePublicVersion::query()->safeForSummary()->select('id'));
     }
 }
