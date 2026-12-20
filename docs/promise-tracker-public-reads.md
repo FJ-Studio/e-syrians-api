@@ -1,5 +1,8 @@
 # Promise Tracker — Step 5 public reads
 
+For the current cross-checkpoint API reference, see the
+[consolidated contract](promise-tracker-api.md).
+
 All routes are guest-readable, use the normal API JSON envelope, and return
 only approved public records. Public IDs are UUIDs. Successful responses
 are not cached, so takedowns apply to subsequent requests.
