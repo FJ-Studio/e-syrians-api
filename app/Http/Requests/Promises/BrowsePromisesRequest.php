@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\Promises;
 
+use Closure;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
+use App\Enums\Promises\DeadlineState;
 use App\Enums\Promises\AssessmentStatus;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\ValidationException;
+use App\Services\Promises\PromiseDeadlinePeriod;
 
 final class BrowsePromisesRequest extends FormRequest
 {
@@ -17,8 +21,10 @@ final class BrowsePromisesRequest extends FormRequest
         $search = ['sometimes', 'required', 'string', 'max:120'];
         $paging = ['page' => $page, 'per_page' => ['sometimes', 'integer', 'min:1', 'max:100']];
 
+        $calendar = $this->routeIs('promise-tracker.public.calendar');
+
         return match (true) {
-            $this->routeIs('promise-tracker.public.index') => [
+            $this->routeIs('promise-tracker.public.index', 'promise-tracker.public.calendar') => [
                 ...$paging,
                 'q' => $search,
                 'official_id' => ['sometimes', 'uuid'],
@@ -26,8 +32,10 @@ final class BrowsePromisesRequest extends FormRequest
                 'subject_id' => ['sometimes', 'uuid'],
                 'area_id' => ['sometimes', 'uuid'],
                 'assessment' => ['sometimes', Rule::enum(AssessmentStatus::class)],
-                'deadline_state' => ['sometimes', Rule::in(['dated', 'undated'])],
-                'sort' => ['sometimes', Rule::in(['newest', 'oldest'])],
+                'deadline_state' => ['sometimes', Rule::enum(DeadlineState::class)],
+                'from' => [$calendar ? 'required' : 'required_with:to', 'date_format:Y-m-d'],
+                'to' => [$calendar ? 'required' : 'required_with:from', 'date_format:Y-m-d', 'after_or_equal:from'],
+                ...($calendar ? [] : ['sort' => ['sometimes', Rule::in(['newest', 'oldest'])]]),
             ],
             $this->routeIs('promise-tracker.public.officials.index', 'promise-tracker.public.institutions.index') => [
                 ...$paging, 'q' => $search,
@@ -56,6 +64,18 @@ final class BrowsePromisesRequest extends FormRequest
     public function page(string $parameter = 'page'): int
     {
         return (int) $this->validated($parameter, 1);
+    }
+
+    /** @return list<Closure(Validator): void> */
+    public function after(): array
+    {
+        return [static function (Validator $validator): void {
+            $data = $validator->getData();
+            if (isset($data['from'], $data['to']) && ! $validator->errors()->hasAny(['from', 'to'])
+                && ! PromiseDeadlinePeriod::validWindow($data['from'], $data['to'])) {
+                $validator->errors()->add('to', 'The deadline window must use supported dates and span at most '.PromiseDeadlinePeriod::MAX_WINDOW_DAYS.' days.');
+            }
+        }];
     }
 
     protected function prepareForValidation(): void

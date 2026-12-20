@@ -9,6 +9,7 @@ use App\Services\ApiService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use App\Enums\Promises\DeadlineType;
+use App\Enums\Promises\DeadlineState;
 use App\Enums\Promises\SummaryStatus;
 use App\Enums\Promises\AssessmentStatus;
 use App\Enums\Promises\PublicationEvent;
@@ -21,6 +22,7 @@ use App\Models\Promises\PromiseClassification;
 use App\Models\Promises\PromiseUpdateRevision;
 use App\Services\Promises\PromisePublicQueries;
 use Illuminate\Pagination\LengthAwarePaginator;
+use App\Services\Promises\PromiseDeadlinePeriod;
 use App\Http\Requests\Promises\BrowsePromisesRequest;
 use App\Services\Promises\PromisePublicProjection as Projection;
 
@@ -38,16 +40,38 @@ final class PromisePublicController extends Controller
 
     public function index(BrowsePromisesRequest $request): JsonResponse
     {
-        return $this->read($request, fn (): array => $this->page(
-            $this->queries->listing($request->validated())->paginate($request->perPage(), page: $request->page()),
-            'promises',
-            Projection::card(...),
-        ));
+        return $this->browse($request, calendar: false);
+    }
+
+    public function calendar(BrowsePromisesRequest $request): JsonResponse
+    {
+        return $this->browse($request, calendar: true);
+    }
+
+    private function browse(BrowsePromisesRequest $request, bool $calendar): JsonResponse
+    {
+        return $this->read($request, function () use ($request, $calendar): array {
+            $today = PromiseDeadlinePeriod::today();
+            $filters = $request->validated();
+            $records = $this->queries->listing($filters, $today, $calendar)->paginate($request->perPage(), page: $request->page());
+
+            return [
+                ...$this->page(
+                    $records,
+                    $calendar ? 'entries' : 'promises',
+                    static fn (PromisePublicVersion $head): array => Projection::card($head, $today)
+                ),
+                'timezone' => PromiseDeadlinePeriod::TIMEZONE,
+                'as_of_on' => $today,
+                'window' => isset($filters['from'], $filters['to']) ? ['from' => $filters['from'], 'to' => $filters['to']] : null,
+            ];
+        });
     }
 
     public function show(BrowsePromisesRequest $request, string $uuid): JsonResponse
     {
         return $this->read($request, function (string $locale) use ($uuid): array {
+            $today = PromiseDeadlinePeriod::today();
             $head = $this->queries->head($uuid);
             $head->load([
                 'promise.submitter:'.Projection::PUBLIC_ACTOR_COLUMNS,
@@ -63,14 +87,15 @@ final class PromisePublicController extends Controller
                 ->with('assessor:'.Projection::PUBLIC_ACTOR_COLUMNS, 'evidence')->first();
             $summary = $this->queries->summary($head, $locale);
 
-            return Projection::detail(
+            return [...Projection::detail(
                 $head,
                 $first->revision,
                 $assessment,
                 $summary,
                 $summary === null ? $this->queries->summaryState($head, $locale) : SummaryStatus::Unavailable,
                 $locale,
-            );
+                $today,
+            ), 'timezone' => PromiseDeadlinePeriod::TIMEZONE, 'as_of_on' => $today];
         });
     }
 
@@ -136,7 +161,9 @@ final class PromisePublicController extends Controller
             return [
                 'assessments' => array_column(AssessmentStatus::cases(), 'value'),
                 'deadline_types' => array_column(DeadlineType::cases(), 'value'),
-                'deadline_states' => ['dated', 'undated'],
+                'deadline_states' => array_column(DeadlineState::cases(), 'value'),
+                'calendar_max_window_days' => PromiseDeadlinePeriod::MAX_WINDOW_DAYS,
+                'timezone' => PromiseDeadlinePeriod::TIMEZONE,
                 'sorts' => ['newest', 'oldest'],
                 'subjects' => $this->page($subjects, 'items', $label),
                 'areas' => $this->page($areas, 'items', $label),

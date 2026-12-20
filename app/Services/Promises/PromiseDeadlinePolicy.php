@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Promises;
 
-use DateTimeImmutable;
 use App\Enums\Promises\DeadlineType;
 use App\Models\Promises\PromiseRevision;
 use App\Enums\Promises\DeadlineChangeKind;
@@ -94,26 +93,10 @@ final class PromiseDeadlinePolicy
                 && $after['value']['amount'] > $before['value']['amount'];
         }
 
-        $oldEnd = $this->fixedEnd($before);
-        $newEnd = $this->fixedEnd($after);
+        $oldEnd = PromiseDeadlinePeriod::fromRecorded(DeadlineType::from($before['type']), $before['value'])?->endOn;
+        $newEnd = PromiseDeadlinePeriod::fromRecorded(DeadlineType::from($after['type']), $after['value'])?->endOn;
 
         return $oldEnd !== null && $newEnd !== null && $newEnd > $oldEnd;
     }
 
-    /**
-     * Comparison only, not a stored calendar date. The submitted precision and
-     * source wording stay intact. Relative calendar arithmetic is out of scope.
-     *
-     * @param array<string, mixed> $deadline
-     */
-    private function fixedEnd(array $deadline): ?string
-    {
-        return match (DeadlineType::tryFrom($deadline['type'])) {
-            DeadlineType::Exact => $deadline['value'],
-            DeadlineType::Range => $deadline['value']['to'],
-            DeadlineType::Month => (new DateTimeImmutable($deadline['value'].'-01'))->format('Y-m-t'),
-            DeadlineType::Year => $deadline['value'].'-12-31',
-            default => null,
-        };
-    }
 }

@@ -91,7 +91,7 @@ it('publishes exactly the approved promise version with its evidence, attributed
         ->and($promise->getAttribute('submitted_by'))->toBe($member->id)
         ->and($revision->getAttribute('original_title'))->toBe('Revised fictional commitment')
         ->and($revision->getAttribute('deadline_details')['value'])->toBe('2027-06')
-        ->and($revision->getAttribute('deadline_end_on'))->toBeNull()
+        ->and($revision->getAttribute('deadline_end_on')->toDateString())->toBe('2027-06-30')
         ->and($revision->approvedReview->revision->getAttribute('version'))->toBe(2)
         ->and($revision->approvedReview->getAttribute('reviewed_by'))->toBe($admin->id)
         ->and($revision->sources()->firstOrFail()->getAttribute('url'))->toBe($input['sources'][0]['url'])

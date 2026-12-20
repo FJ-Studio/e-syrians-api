@@ -432,6 +432,7 @@ Route::prefix('promises')->name('promise-tracker.public.')
     ->middleware('throttle:60,1,promise_public_reads')
     ->group(function (): void {
         Route::get('/', 'index')->name('index');
+        Route::get('/calendar', 'calendar')->name('calendar');
         Route::get('/options', 'options')->name('options');
         Route::get('/officials', 'officials')->name('officials.index');
         Route::get('/officials/{uuid}', 'official')->whereUuid('uuid')->name('officials.show');

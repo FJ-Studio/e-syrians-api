@@ -7,6 +7,7 @@ are not cached, so takedowns apply to subsequent requests.
 | GET route | Data |
 | --- | --- |
 | `/promises` | Published promises, original-language excerpts, recorded deadlines, assessment status, responsibilities and approved update counts |
+| `/promises/calendar` | Published promises whose current approved deadlines overlap a requested date window |
 | `/promises/{uuid}` | Current approved text, sources, classifications, original/current deadlines, formal assessment and evidence, public attribution, saved summary |
 | `/promises/{uuid}/updates` | Current approved text updates and attribution, oldest published first |
 | `/promises/{uuid}/history` | Published revisions, deadline corrections/extensions and formal assessments, newest public version first |
@@ -18,12 +19,12 @@ Paginated reads return `current_page`, `last_page`, `per_page` and `total`.
 `per_page` defaults to 25 and is bounded to 100. Options use independent
 `subject_page` and `area_page` parameters. The promise list accepts `q`
 (literal search over the current approved title and text), `official_id`,
-`institution_id`, `subject_id`, `area_id`, `assessment`, `deadline_state`
-(`dated` or `undated`), `sort` (`newest` or `oldest`), `page`, and
+`institution_id`, `subject_id`, `area_id`, `assessment`, `deadline_state`,
+paired `from` and `to`, `sort` (`newest` or `oldest`), `page`, and
 `per_page`. Filters combine with AND. Order is based on first publication
 with a UUID tie-breaker; edits and timeline posts do not bump a promise.
-Derived deadline states, date-window filters (`from`, `to`) and the calendar
-endpoint belong to Step 6.
+See [calendar and deadline rules](promise-tracker-calendar.md) for derived
+states, date windows and calendar ordering.
 
 Responsibility uses the approved historical office/official snapshot.
 Attribution is separate: contributor, editor when applicable, and approver,

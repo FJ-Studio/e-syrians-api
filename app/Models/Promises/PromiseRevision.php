@@ -7,6 +7,7 @@ namespace App\Models\Promises;
 use LogicException;
 use App\Enums\Promises\DeadlineType;
 use App\Enums\Promises\ContributionKind;
+use App\Services\Promises\PromiseDeadlinePeriod;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -89,5 +90,31 @@ class PromiseRevision extends ApprovedPromiseRecord
     protected function mutableFields(): array
     {
         return [];
+    }
+
+    public function deadlinePeriod(): ?PromiseDeadlinePeriod
+    {
+        $start = $this->getAttribute('deadline_start_on');
+        $end = $this->getAttribute('deadline_end_on');
+
+        return $start === null || $end === null ? null : new PromiseDeadlinePeriod($start->toDateString(), $end->toDateString());
+    }
+
+    protected static function booted(): void
+    {
+        parent::booted();
+
+        static::creating(function (self $revision): void {
+            $period = PromiseDeadlinePeriod::fromRecorded(
+                $revision->getAttribute('deadline_type'),
+                $revision->getAttribute('deadline_details')['value'] ?? null,
+            );
+            // These are civil DATE columns. Avoid the datetime cast adding a time
+            // suffix on insert, so inclusive bounds work on SQLite and MySQL.
+            $revision->setRawAttributes([
+                ...$revision->getAttributes(),
+                ...($period?->columns() ?? ['deadline_start_on' => null, 'deadline_end_on' => null]),
+            ]);
+        });
     }
 }

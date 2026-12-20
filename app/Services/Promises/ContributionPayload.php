@@ -271,6 +271,10 @@ final class ContributionPayload
                 default => [],
             },
         ], 'deadline');
+
+        if ($type !== DeadlineType::None && PromiseDeadlinePeriod::fromRecorded($type, $value) === null) {
+            $this->invalid('deadline.value', 'The deadline must resolve to a supported calendar date.');
+        }
     }
 
     /**

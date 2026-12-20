@@ -10,6 +10,7 @@ use Illuminate\Support\Str;
 use App\Models\Promises\Promise;
 use App\Enums\Promises\DeadlineType;
 use Illuminate\Support\Facades\Date;
+use App\Enums\Promises\DeadlineState;
 use App\Enums\Promises\SummaryStatus;
 use App\Models\Promises\PromiseSource;
 use App\Models\Promises\PromiseUpdate;
@@ -33,9 +34,10 @@ final class PromisePublicProjection
     public const string PUBLIC_ACTOR_COLUMNS = 'id,uuid,name,surname';
 
     /** @return array<string, mixed> */
-    public static function card(PromisePublicVersion $head): array
+    public static function card(PromisePublicVersion $head, string $today): array
     {
         $revision = $head->revision;
+        $assessment = $head->getAttribute('latest_assessment_status') ?? AssessmentStatus::NotAssessed->value;
 
         return [
             'id' => $head->promise->uuid,
@@ -49,8 +51,8 @@ final class PromisePublicProjection
                 'excerpt' => Str::limit($revision->getAttribute('original_text'), 280),
             ],
             'deadline' => self::deadline($revision),
-            'deadline_state' => $revision->getAttribute('deadline_type') === DeadlineType::None ? 'undated' : 'dated',
-            'assessment_status' => $head->getAttribute('latest_assessment_status') ?? AssessmentStatus::NotAssessed->value,
+            'deadline_state' => ($revision->deadlinePeriod()?->stateOn($today, $assessment) ?? DeadlineState::Undated)->value,
+            'assessment_status' => $assessment,
             'update_count' => (int) $head->getAttribute('timeline_count'),
             'responsibilities' => $revision->responsibilities->map(self::responsibility(...))->all(),
         ];
@@ -64,11 +66,12 @@ final class PromisePublicProjection
         ?PromiseSummary $summary,
         SummaryStatus $fallbackState,
         string $locale,
+        string $today,
     ): array {
         $revision = $head->revision;
 
         return [
-            ...Arr::except(self::card($head), ['deadline']),
+            ...Arr::except(self::card($head, $today), ['deadline']),
             'original' => self::original($revision),
             'deadlines' => ['original' => self::deadline($first), 'current' => self::deadline($revision)],
             'classifications' => $revision->classifications->map(
@@ -193,6 +196,7 @@ final class PromisePublicProjection
         $deadline = $revision->getAttribute('deadline_details') ?? [];
         $value = $deadline['value'] ?? null;
         $type = $revision->getAttribute('deadline_type');
+        $period = $revision->deadlinePeriod();
 
         return [
             'type' => $type->value,
@@ -204,6 +208,7 @@ final class PromisePublicProjection
             },
             'source_text' => $deadline['source_text'] ?? null,
             'source_language' => $deadline['source_language'] ?? null,
+            'period' => $period === null ? null : ['start_on' => $period->startOn, 'end_on' => $period->endOn],
         ];
     }
 

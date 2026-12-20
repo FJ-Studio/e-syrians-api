@@ -29,7 +29,7 @@ An active admin posts to `/editorial/promises/{uuid}/deadline-revisions`, using 
 
 The response is a private `deadline_revision` in `pending_review`, with its own UUID and revision 1. The proposal is pinned to the exact parent public version. Approve with `POST /editorial/promise-contributions/{contribution_uuid}/approve` and `{"expected_version": 1}`, or use the existing reject/request-changes endpoints. A revised proposal is staged again rather than editing or rebasing a request already submitted for review. If the public version advances before approval (including a timeline publication), or the promise is taken down, approval returns `409 promise_publication_conflict`.
 
-The private reason and source are required. An extension requires its announcement date and a strictly later deadline. Fixed precision is compared by the end of its stated period. Relative extensions can be compared if their anchor date and unit agree; other relative comparisons are deferred until the calendar rules are defined. A correction can record that no deadline was actually stated. Original wording and precision are retained without storing inferred calendar dates.
+The private reason and source are required. An extension requires its announcement date and a strictly later deadline. Fixed precision is compared by the end of its stated period. Relative extensions are compared only when their anchor date and unit agree. A correction can record that no deadline was actually stated. Original wording and precision are retained separately from the [derived calendar bounds](promise-tracker-calendar.md).
 
 ## What is published
 

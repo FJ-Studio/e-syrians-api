@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Promises;
 
 use App\Models\Promises\Promise;
-use App\Enums\Promises\DeadlineType;
+use App\Enums\Promises\DeadlineState;
 use App\Enums\Promises\SummaryStatus;
 use App\Models\Promises\PromiseSummary;
 use App\Enums\Promises\AssessmentStatus;
@@ -44,7 +44,7 @@ final class PromisePublicQueries
      * @param array<string, mixed> $filters
      * @return Builder<PromisePublicVersion>
      */
-    public function listing(array $filters): Builder
+    public function listing(array $filters, string $today, bool $calendar = false): Builder
     {
         $query = $this->heads();
         if (isset($filters['q'])) {
@@ -71,16 +71,58 @@ final class PromisePublicQueries
                 ...$assessment->getBindings(), AssessmentStatus::NotAssessed->value, $filters['assessment'],
             ]);
         }
-        if (isset($filters['deadline_state'])) {
-            $operator = $filters['deadline_state'] === 'undated' ? '=' : '!=';
-            $query->whereHas('revision', static fn (Builder $revision) => $revision->where('deadline_type', $operator, DeadlineType::None->value));
+        $this->deadlineFilters($query, $filters, $today);
+        $query->with('promise:id,uuid', 'revision.responsibilities');
+
+        if ($calendar) {
+            foreach (['deadline_start_on', 'deadline_end_on'] as $bound) {
+                $query->orderBy(PromiseRevision::query()->select($bound)
+                    ->whereColumn('promise_revisions.id', 'promise_public_versions.promise_revision_id'));
+            }
+        } else {
+            $query->orderBy('first_published_at', ($filters['sort'] ?? 'newest') === 'oldest' ? 'asc' : 'desc');
         }
 
-        return $query->with('promise:id,uuid', 'revision.responsibilities')
-            ->orderBy('first_published_at', ($filters['sort'] ?? 'newest') === 'oldest' ? 'asc' : 'desc')
-            ->orderBy(
-                Promise::query()->select('uuid')->whereColumn('promises.id', 'promise_public_versions.promise_id'),
-            );
+        return $query->orderBy(Promise::query()->select('uuid')->whereColumn('promises.id', 'promise_public_versions.promise_id'));
+    }
+
+    /**
+     * @param Builder<PromisePublicVersion> $query
+     * @param array<string, mixed> $filters
+     */
+    private function deadlineFilters(Builder $query, array $filters, string $today): void
+    {
+        $state = isset($filters['deadline_state']) ? DeadlineState::from($filters['deadline_state']) : null;
+        $from = $filters['from'] ?? null;
+        $to = $filters['to'] ?? null;
+        if ($state === null && $from === null) {
+            return;
+        }
+
+        $revisions = PromiseRevision::query()->select('id');
+        if ($state === DeadlineState::Undated) {
+            $revisions->where(static fn (Builder $revision) => $revision->whereNull('deadline_start_on')->orWhereNull('deadline_end_on'));
+        } else {
+            $revisions->whereNotNull('deadline_start_on')->whereNotNull('deadline_end_on');
+        }
+        if ($from !== null && $to !== null) {
+            $revisions->where('deadline_start_on', '<=', $to)->where('deadline_end_on', '>=', $from);
+        }
+        match ($state) {
+            DeadlineState::Upcoming => $revisions->where('deadline_start_on', '>', $today),
+            DeadlineState::InWindow => $revisions->where('deadline_start_on', '<=', $today)->where('deadline_end_on', '>=', $today),
+            DeadlineState::Overdue, DeadlineState::Past => $revisions->where('deadline_end_on', '<', $today),
+            default => null,
+        };
+        $query->whereIn('promise_revision_id', $revisions);
+
+        if ($state === DeadlineState::Overdue || $state === DeadlineState::Past) {
+            $assessment = self::assessment();
+            $operator = $state === DeadlineState::Past ? 'IN' : 'NOT IN';
+            $query->whereRaw('COALESCE(('.$assessment->toSql().'), ?) '.$operator.' (?, ?)', [
+                ...$assessment->getBindings(), AssessmentStatus::NotAssessed->value, ...PromiseDeadlinePeriod::CLOSED_ASSESSMENTS,
+            ]);
+        }
     }
 
     public function head(string $uuid): PromisePublicVersion

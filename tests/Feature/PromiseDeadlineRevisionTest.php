@@ -128,7 +128,7 @@ it('publishes only an approved deadline correction and preserves the original pr
         ->and($revision->approvedReview->revision->getAttribute('version'))->toBe(1)
         ->and($revision->getAttribute('original_text'))->toBe($base->revision->getAttribute('original_text'))
         ->and($revision->getAttribute('deadline_details'))->toEqual($proposal['deadline'])
-        ->and($revision->getAttribute('deadline_end_on'))->toBeNull()
+        ->and($revision->getAttribute('deadline_end_on')->toDateString())->toBe('2027-06-21')
         ->and($revision->getAttribute('statement_on')->toDateString())->toBe('2026-12-01')
         ->and($base->revision->getAttribute('deadline_details')['value'])->toBe('2027-06')
         ->and($revision->sources()->count())->toBe(2)
@@ -282,7 +282,7 @@ it('rejects incomplete, forged or non-extending deadline proposals before the re
     'extension to no deadline' => [['deadline' => ['type' => 'none']], 'deadline'],
 ]);
 
-it('can extend a relative deadline without inventing a normalized calendar date', function (): void {
+it('extends a grounded relative deadline without replacing its recorded value with a date', function (): void {
     $editor = deadlineEditor();
     $relative = ['type' => 'relative', 'value' => ['amount' => 30, 'unit' => 'day', 'anchor_on' => '2027-01-01']];
     [$promise] = deadlinePublish($this, $editor, $relative);
@@ -296,7 +296,7 @@ it('can extend a relative deadline without inventing a normalized calendar date'
 
     $published = $promise->latestPublicVersion()->firstOrFail()->revision;
     expect($published->getAttribute('deadline_details'))->toEqual($proposal)
-        ->and($published->getAttribute('deadline_end_on'))->toBeNull();
+        ->and($published->getAttribute('deadline_end_on')->toDateString())->toBe('2027-02-15');
 });
 
 it('rolls back the review, publication, evidence and summary changes when saving the verdict state fails', function (): void {

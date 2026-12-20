@@ -151,7 +151,7 @@ it('combines bounded search and filters with a deterministic publication-order t
     ], content: json_encode(['per_page' => 101, 'page' => 10001], JSON_THROW_ON_ERROR))->assertOk()
         ->assertJsonPath('data.per_page', 1)->assertJsonPath('data.current_page', 1);
     $this->getJson('/promises?from=2027-01-01')->assertUnprocessable();
-    $this->getJson('/promises/calendar')->assertNotFound();
+    $this->getJson('/promises/calendar')->assertUnprocessable();
 });
 
 it('lists only approved directory records and their office terms, and localizes bounded options', function (): void {
