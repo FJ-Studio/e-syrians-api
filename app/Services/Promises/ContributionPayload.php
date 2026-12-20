@@ -10,6 +10,7 @@ use App\Enums\Promises\DeadlineType;
 use App\Enums\Promises\ContributionKind;
 use Illuminate\Support\Facades\Validator;
 use App\Enums\Promises\ClassificationKind;
+use App\Enums\Promises\DeadlineChangeKind;
 use App\Models\Promises\PromiseOfficeTerm;
 use Illuminate\Validation\ValidationException;
 
@@ -64,6 +65,14 @@ final class ContributionPayload
                 'original_language' => ['required', 'string', 'max:63', self::LANGUAGE],
                 'source' => ['sometimes', 'nullable', 'array'],
             ],
+            ContributionKind::DeadlineRevision => [
+                'base_public_version' => ['required', 'integer', 'min:1', 'max:4294967295'],
+                'kind' => ['required', Rule::enum(DeadlineChangeKind::class)],
+                'reason' => $this->text(1, 2000),
+                'announced_on' => ['required_if:payload.kind,extension', 'nullable', 'date_format:Y-m-d'],
+                ...$this->deadlineRules('required'),
+                'source' => ['required', 'array'],
+            ],
             default => $this->directoryRules($kind, bundled: false),
         };
 
@@ -112,6 +121,9 @@ final class ContributionPayload
             }
         } elseif ($kind === ContributionKind::TimelineUpdate && isset($data['source'])) {
             $this->validateNested($data['source'], $this->sourceRules(), 'source');
+        } elseif ($kind === ContributionKind::DeadlineRevision) {
+            $this->validateDeadline($data['deadline']);
+            $this->validateNested($data['source'], $this->sourceRules(), 'source');
         } elseif ($kind === ContributionKind::OfficeTerm) {
             $this->validateOfficeTerm($data, [], '');
         }
@@ -129,11 +141,7 @@ final class ContributionPayload
             'original_text' => $this->text(20, 10000, $required),
             'original_language' => [$required, 'string', 'max:63', self::LANGUAGE],
             'statement_on' => ['nullable', 'date_format:Y-m-d'],
-            'deadline' => [$required, 'array:type,value,source_text,source_language', 'min:1'],
-            'deadline.type' => ['required_with:payload.deadline', Rule::enum(DeadlineType::class)],
-            'deadline.value' => ['sometimes', 'nullable'],
-            'deadline.source_text' => $this->text(1, 2000, 'nullable'),
-            'deadline.source_language' => ['nullable', 'string', 'max:63', self::LANGUAGE],
+            ...$this->deadlineRules($required),
             'sources' => [$required, 'array', 'list', $complete ? 'min:1' : 'min:0'],
             'sources.*' => ['required', $this->objectRule($this->sourceRules())],
             ...$this->nested('sources.*', $this->sourceRules()),
@@ -147,6 +155,18 @@ final class ContributionPayload
             'subject_ids.*' => ['bail', 'required', 'uuid', 'distinct:ignore_case', Rule::exists('promise_classifications', 'uuid')->where('kind', ClassificationKind::Subject->value)],
             'area_ids' => ['sometimes', 'array', 'list'],
             'area_ids.*' => ['bail', 'required', 'uuid', 'distinct:ignore_case', Rule::exists('promise_classifications', 'uuid')->where('kind', ClassificationKind::Area->value)],
+        ];
+    }
+
+    /** @return array<string, array<mixed>> */
+    private function deadlineRules(string $presence): array
+    {
+        return [
+            'deadline' => [$presence, 'array:type,value,source_text,source_language', 'min:1'],
+            'deadline.type' => ['required_with:payload.deadline', Rule::enum(DeadlineType::class)],
+            'deadline.value' => ['sometimes', 'nullable'],
+            'deadline.source_text' => $this->text(1, 2000, 'nullable'),
+            'deadline.source_language' => ['nullable', 'string', 'max:63', self::LANGUAGE],
         ];
     }
 

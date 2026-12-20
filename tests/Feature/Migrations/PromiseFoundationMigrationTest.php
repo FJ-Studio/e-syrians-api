@@ -62,6 +62,7 @@ it('upgrades rolls back and reapplies only the additive promise tables', functio
         $takedown->up();
         expect(Schema::hasColumn('promise_public_versions', 'takedown_update_id'))->toBeTrue()
             ->and(Schema::hasColumn('promise_summary_refresh_requests', 'cancelled_at'))->toBeTrue();
+
         $takedown->down();
         expect(Schema::hasColumn('promise_public_versions', 'takedown_update_id'))->toBeFalse()
             ->and(Schema::hasColumn('promise_summary_refresh_requests', 'cancelled_at'))->toBeFalse()
@@ -69,6 +70,18 @@ it('upgrades rolls back and reapplies only the additive promise tables', functio
         $takedown->up();
         expect(Schema::hasColumn('promise_public_versions', 'takedown_update_id'))->toBeTrue()
             ->and(Schema::hasColumn('promise_summary_refresh_requests', 'cancelled_at'))->toBeTrue();
+
+        $deadlines = require database_path('migrations/2026_12_19_000006_create_promise_deadline_changes.php');
+        $deadlines->up();
+        expect(Schema::hasTable('promise_deadline_changes'))->toBeTrue()
+            ->and(Schema::hasColumn('promise_sources', 'is_deadline_evidence'))->toBeTrue();
+        $deadlines->down();
+        expect(Schema::hasTable('promise_deadline_changes'))->toBeFalse()
+            ->and(Schema::hasColumn('promise_sources', 'is_deadline_evidence'))->toBeFalse()
+            ->and(Schema::hasColumn('promise_public_versions', 'takedown_update_id'))->toBeTrue();
+        $deadlines->up();
+        expect(Schema::hasTable('promise_deadline_changes'))->toBeTrue()
+            ->and(Schema::hasColumn('promise_sources', 'is_deadline_evidence'))->toBeTrue();
     } finally {
         Schema::swap($original);
         $connection->disconnect();

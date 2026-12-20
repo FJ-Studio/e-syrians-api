@@ -28,6 +28,7 @@ class PromiseSource extends Model
             'published_on' => 'immutable_date',
             'captured_at' => 'immutable_datetime',
             'video_offset_seconds' => 'integer',
+            'is_deadline_evidence' => 'boolean',
         ];
     }
 

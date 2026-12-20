@@ -11,4 +11,5 @@ enum ContributionKind: string
     case Institution = 'institution';
     case OfficeTerm = 'office_term';
     case TimelineUpdate = 'timeline_update';
+    case DeadlineRevision = 'deadline_revision';
 }

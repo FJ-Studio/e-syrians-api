@@ -33,7 +33,7 @@ class PromiseRevision extends ApprovedPromiseRecord
 
     protected function reviewKinds(): array
     {
-        return [ContributionKind::Promise];
+        return [ContributionKind::Promise, ContributionKind::DeadlineRevision];
     }
 
     /** @return BelongsTo<Promise, $this> */
@@ -58,6 +58,12 @@ class PromiseRevision extends ApprovedPromiseRecord
     public function assessment(): HasOne
     {
         return $this->hasOne(PromiseAssessment::class);
+    }
+
+    /** @return HasOne<PromiseDeadlineChange, $this> */
+    public function deadlineChange(): HasOne
+    {
+        return $this->hasOne(PromiseDeadlineChange::class, 'promise_revision_id');
     }
 
     /** @return BelongsToMany<PromiseClassification, $this> */

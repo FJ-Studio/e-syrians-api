@@ -8,18 +8,19 @@ use LogicException;
 use App\Models\User;
 use App\Models\Promises\Promise;
 use Illuminate\Support\Facades\DB;
-use App\Enums\Promises\SummaryStatus;
 use App\Models\Promises\PromiseUpdate;
-use App\Models\Promises\PromiseSummary;
 use App\Enums\Promises\PublicationEvent;
 use App\Enums\Promises\PublicationStatus;
-use Illuminate\Database\Eloquent\Builder;
 use App\Models\Promises\PromisePublicVersion;
 use App\Exceptions\PromiseContributionConflict;
 use App\Models\Promises\PromiseSummaryRefreshRequest;
 
 final class PromiseTakedownService
 {
+    public function __construct(private readonly PromiseSummaryInvalidation $summaryInvalidation)
+    {
+    }
+
     public function unpublishPromise(User $editor, string $uuid, int $expected, string $reason): PromisePublicVersion
     {
         $this->authorize($editor);
@@ -35,7 +36,7 @@ final class PromiseTakedownService
 
             // Keep all editorial history and timeline rows, but nothing under this
             // parent is eligible for a public read or a summary refresh.
-            $this->invalidateSummaries($current);
+            $this->summaryInvalidation->through($current);
 
             return $event->setRelation('promise', $promise);
         }, attempts: 3);
@@ -65,7 +66,7 @@ final class PromiseTakedownService
                 throw new LogicException('The taken-down timeline visibility window was not closed.');
             }
 
-            $this->invalidateSummaries($current);
+            $this->summaryInvalidation->through($current);
             $refresh = PromiseSummaryRefreshRequest::query()->create([
                 'public_version_id' => $event->getKey(),
                 'requested_at' => $event->getAttribute('published_at'),
@@ -119,23 +120,5 @@ final class PromiseTakedownService
         }
 
         return $record;
-    }
-
-    private function invalidateSummaries(PromisePublicVersion $previousHead): void
-    {
-        // Reuse of an older summary isn't safe without dependency evidence.
-        // Discard old generated text, not the original audited promise content.
-        $previousVersions = static fn (Builder $versions) => $versions
-            ->where('promise_id', $previousHead->getAttribute('promise_id'))
-            ->where('version', '<=', $previousHead->getAttribute('version'));
-        $now = now();
-
-        PromiseSummary::query()->whereHas('publicVersion', $previousVersions)->update([
-            'status' => SummaryStatus::Unavailable->value,
-            'invalidated_at' => DB::raw('COALESCE(invalidated_at, CURRENT_TIMESTAMP)'),
-            'text' => null,
-        ]);
-        PromiseSummaryRefreshRequest::query()->whereHas('publicVersion', $previousVersions)
-            ->whereNull('cancelled_at')->update(['cancelled_at' => $now]);
     }
 }

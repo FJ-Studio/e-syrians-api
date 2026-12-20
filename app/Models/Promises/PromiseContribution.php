@@ -80,9 +80,9 @@ class PromiseContribution extends Model
                 throw new LogicException('A contribution cannot be reassigned to another author or target.');
             }
 
-            if ($contribution->getAttribute('kind') === ContributionKind::TimelineUpdate
+            if (in_array($contribution->getAttribute('kind'), [ContributionKind::TimelineUpdate, ContributionKind::DeadlineRevision], true)
                 && $contribution->getAttribute('promise_id') === null) {
-                throw new LogicException('A timeline contribution must target a promise.');
+                throw new LogicException('A timeline or deadline contribution must target a promise.');
             }
 
             if ($contribution->getAttribute('promise_update_id') !== null

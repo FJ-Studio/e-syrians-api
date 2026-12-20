@@ -19,6 +19,9 @@ interface PromiseContributionServiceContract
     /** @param array<string, mixed> $input */
     public function addTimelineUpdate(User $actor, string $promiseUuid, array $input): PromiseContribution;
 
+    /** @param array<string, mixed> $input */
+    public function stageDeadlineRevision(User $actor, string $promiseUuid, int $expectedPublicVersion, array $input): PromiseContribution;
+
     /** @param array<string, mixed> $changes */
     public function edit(User $actor, string $uuid, int $expectedVersion, array $changes, bool $editorial = false): PromiseContribution;
 

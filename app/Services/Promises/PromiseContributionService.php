@@ -20,7 +20,7 @@ use App\Contracts\PromiseContributionServiceContract;
 
 final readonly class PromiseContributionService implements PromiseContributionServiceContract
 {
-    public function __construct(private ContributionPayload $payloads)
+    public function __construct(private ContributionPayload $payloads, private PromiseDeadlinePolicy $deadlines)
     {
     }
 
@@ -44,13 +44,33 @@ final readonly class PromiseContributionService implements PromiseContributionSe
         });
     }
 
+    public function stageDeadlineRevision(User $actor, string $promiseUuid, int $expectedPublicVersion, array $input): PromiseContribution
+    {
+        abort_unless($actor->hasRole('admin') && ! $actor->hasPendingDeletion(), 403);
+
+        return DB::transaction(function () use ($actor, $promiseUuid, $expectedPublicVersion, $input): PromiseContribution {
+            $promise = Promise::query()->where('uuid', $promiseUuid)->lockForUpdate()->firstOrFail();
+            $current = $promise->publicVersions()->latest('version')->lockForUpdate()->first();
+            if ($promise->getAttribute('publication_status') !== PublicationStatus::Published
+                || $current === null || $current->getAttribute('version') !== $expectedPublicVersion) {
+                throw new PromiseContributionConflict('promise_publication_conflict');
+            }
+
+            $kind = ContributionKind::DeadlineRevision;
+            $payload = $this->payloads->validate($kind, [...$input, 'base_public_version' => $expectedPublicVersion], complete: true);
+            $this->deadlines->validateChange($current->revision()->sharedLock()->firstOrFail(), $payload);
+
+            return $this->createVersionOne($actor, $kind, $payload, $promise, submit: true);
+        }, attempts: 3);
+    }
+
     public function edit(User $actor, string $uuid, int $expectedVersion, array $changes, bool $editorial = false): PromiseContribution
     {
         return DB::transaction(function () use ($actor, $uuid, $expectedVersion, $changes, $editorial): PromiseContribution {
             $contribution = $this->lockOwned($actor, $uuid, $editorial);
             $current = $this->requireVersion($contribution, $expectedVersion);
             $status = $contribution->getAttribute('status');
-            if ($status === ContributionStatus::Rejected) {
+            if ($status === ContributionStatus::Rejected || $contribution->getAttribute('kind') === ContributionKind::DeadlineRevision) {
                 throw new PromiseContributionConflict('promise_invalid_review_transition');
             }
 
@@ -81,7 +101,8 @@ final readonly class PromiseContributionService implements PromiseContributionSe
         return DB::transaction(function () use ($actor, $uuid, $expectedVersion): PromiseContribution {
             $contribution = $this->lockOwned($actor, $uuid);
             $revision = $this->requireVersion($contribution, $expectedVersion);
-            if (! in_array($contribution->getAttribute('status'), [ContributionStatus::Draft, ContributionStatus::ChangesRequested], true)
+            if ($contribution->getAttribute('kind') === ContributionKind::DeadlineRevision
+                || ! in_array($contribution->getAttribute('status'), [ContributionStatus::Draft, ContributionStatus::ChangesRequested], true)
                 || $revision->getAttribute('submitted_at') !== null) {
                 throw new PromiseContributionConflict('promise_invalid_review_transition');
             }
@@ -98,6 +119,13 @@ final readonly class PromiseContributionService implements PromiseContributionSe
     {
         $timeline = $kind === ContributionKind::TimelineUpdate;
         $payload = $this->payloads->validate($kind, $input, complete: $timeline);
+
+        return $this->createVersionOne($actor, $kind, $payload, $promise, submit: $timeline);
+    }
+
+    /** @param array<string, mixed> $payload */
+    private function createVersionOne(User $actor, ContributionKind $kind, array $payload, ?Promise $promise, bool $submit): PromiseContribution
+    {
         $contribution = PromiseContribution::query()->create([
             'kind' => $kind,
             'submitted_by' => $actor->getKey(),
@@ -110,7 +138,7 @@ final readonly class PromiseContributionService implements PromiseContributionSe
         ]);
 
         $this->audit($actor, $revision, ContributionEvent::Created);
-        if ($timeline) {
+        if ($submit) {
             $this->markSubmitted($actor, $contribution, $revision);
         }
 
@@ -157,8 +185,10 @@ final readonly class PromiseContributionService implements PromiseContributionSe
 
     private function markSubmitted(User $actor, PromiseContribution $contribution, PromiseContributionRevision $revision): void
     {
-        $revision->update(['submitted_at' => now()]);
-        $contribution->update(['status' => ContributionStatus::PendingReview]);
+        if (! $revision->update(['submitted_at' => now()])
+            || ! $contribution->update(['status' => ContributionStatus::PendingReview])) {
+            throw new LogicException('The submitted contribution state was not saved.');
+        }
         $this->audit($actor, $revision, ContributionEvent::Submitted);
     }
 

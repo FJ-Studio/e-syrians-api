@@ -75,7 +75,12 @@ class PromisePublicVersion extends Model
     protected function scopeSafeForSummary(Builder $query): void
     {
         $query->publiclyVisible()->whereNotExists(static fn (QueryBuilder $later) => self::laterVersions($later)
-            ->whereIn('later_version.event', [PublicationEvent::PromiseUnpublished->value, PublicationEvent::UpdateUnpublished->value]));
+            ->whereIn('later_version.event', [
+                PublicationEvent::PromiseUnpublished->value,
+                PublicationEvent::UpdateUnpublished->value,
+                PublicationEvent::DeadlineCorrected->value,
+                PublicationEvent::DeadlineExtended->value,
+            ]));
     }
 
     private static function laterVersions(QueryBuilder $query): QueryBuilder

@@ -19,6 +19,7 @@ use App\Contracts\PromiseContributionServiceContract;
 use App\Http\Requests\Promises\ListContributionsRequest;
 use App\Http\Requests\Promises\WriteContributionRequest;
 use App\Http\Requests\Promises\DecideContributionRequest;
+use App\Http\Requests\Promises\StageDeadlineRevisionRequest;
 
 final class PromiseContributionController extends Controller
 {
@@ -43,6 +44,20 @@ final class PromiseContributionController extends Controller
     public function storeTimelineUpdate(WriteContributionRequest $request, string $uuid): JsonResponse
     {
         $item = $this->contributions->addTimelineUpdate($this->actor($request), $uuid, $request->contentFields());
+
+        return $this->detail($item, 201);
+    }
+
+    public function stageDeadlineRevision(StageDeadlineRevisionRequest $request, string $uuid): JsonResponse
+    {
+        $payload = $request->validationData();
+        unset($payload['recaptcha_token'], $payload['expected_public_version']);
+        $item = $this->contributions->stageDeadlineRevision(
+            $this->actor($request),
+            $uuid,
+            (int) $request->validated('expected_public_version'),
+            $payload,
+        );
 
         return $this->detail($item, 201);
     }
