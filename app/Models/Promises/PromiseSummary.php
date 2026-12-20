@@ -8,6 +8,7 @@ use App\Enums\Promises\SummaryLocale;
 use App\Enums\Promises\SummaryStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Builder;
+use App\Services\Promises\MockPromiseSummaryProvider;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PromiseSummary extends Model
@@ -25,6 +26,8 @@ class PromiseSummary extends Model
             'status' => SummaryStatus::class,
             'generated_at' => 'immutable_datetime',
             'invalidated_at' => 'immutable_datetime',
+            'updates_total' => 'integer',
+            'updates_included' => 'integer',
         ];
     }
 
@@ -40,5 +43,9 @@ class PromiseSummary extends Model
         $query->whereNull('invalidated_at')->whereNotNull('text')
             ->whereIn('status', [SummaryStatus::Current->value, SummaryStatus::Stale->value])
             ->whereIn('public_version_id', PromisePublicVersion::query()->safeForSummary()->select('id'));
+        if (! MockPromiseSummaryProvider::allowed()) {
+            $query->where(static fn (Builder $source) => $source->whereNull('model_identifier')
+                ->orWhere('model_identifier', '!=', MockPromiseSummaryProvider::MODEL_IDENTIFIER));
+        }
     }
 }

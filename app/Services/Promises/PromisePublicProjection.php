@@ -191,7 +191,7 @@ final class PromisePublicProjection
     }
 
     /** @return array<string, mixed> */
-    private static function deadline(PromiseRevision $revision): array
+    public static function deadline(PromiseRevision $revision): array
     {
         $deadline = $revision->getAttribute('deadline_details') ?? [];
         $value = $deadline['value'] ?? null;
@@ -293,6 +293,7 @@ final class PromisePublicProjection
     private static function summary(PromisePublicVersion $head, ?PromiseSummary $summary, SummaryStatus $fallbackState, string $locale): array
     {
         $basedOn = $summary?->publicVersion->getAttribute('version');
+        $preview = $summary?->getAttribute('model_identifier') === MockPromiseSummaryProvider::MODEL_IDENTIFIER;
         $state = $summary === null ? $fallbackState : match (true) {
             $basedOn !== $head->getAttribute('version') => SummaryStatus::Stale,
             default => $summary->getAttribute('status'),
@@ -301,10 +302,15 @@ final class PromisePublicProjection
         return [
             'language' => $locale,
             'text' => $summary?->getAttribute('text'),
-            'is_ai_generated' => $summary !== null,
+            'is_ai_generated' => $summary !== null && ! $preview,
+            'is_preview' => $preview,
             'state' => $state->value,
             'based_on_version' => $basedOn,
             'generated_at' => $summary?->getAttribute('generated_at')?->toISOString(),
+            'coverage' => $summary?->getAttribute('updates_total') === null ? null : [
+                'updates_total' => $summary->getAttribute('updates_total'),
+                'updates_included' => $summary->getAttribute('updates_included'),
+            ],
             'fallback' => $summary === null ? 'original' : null,
         ];
     }
