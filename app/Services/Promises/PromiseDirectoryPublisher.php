@@ -8,6 +8,7 @@ use LogicException;
 use App\Models\Promises\PromiseOfficial;
 use App\Models\Promises\PromiseOfficeTerm;
 use App\Models\Promises\PromiseInstitution;
+use App\Models\Promises\NamedDirectoryRecord;
 use App\Models\Promises\ApprovedPromiseRecord;
 use App\Models\Promises\PromiseReviewDecision;
 use Illuminate\Validation\ValidationException;
@@ -18,14 +19,16 @@ final class PromiseDirectoryPublisher
     /**
      * @param array<string, mixed> $payload
      * @param array<string, string|null> $choices
+     * @param array<string, array<string, string>> $names
      * @return list<array<string, mixed>>
      */
-    public function publishBundle(PromiseReviewDecision $review, array $payload, array $choices, ?PromiseReviewDecision $previous): array
+    public function publishBundle(PromiseReviewDecision $review, array $payload, array $choices, ?PromiseReviewDecision $previous, array $names): array
     {
         $proposals = array_column($payload['directory_proposals'] ?? [], null, 'ref');
         $prior = array_column($previous?->revision?->getAttribute('payload')['directory_proposals'] ?? [], null, 'ref');
         $oldMap = $previous?->directoryMap?->getAttribute('resolved_uuids') ?? [];
         $this->checkChoiceKeys($choices, array_keys($proposals));
+        $this->checkNameKeys($names, array_filter($proposals, static fn (array $entry): bool => $entry['type'] !== 'office_term'));
 
         $resolved = [];
         // An office term can appear before the people and institutions it refers to.
@@ -35,7 +38,10 @@ final class PromiseDirectoryPublisher
                     continue;
                 }
                 $choice = $this->choice($ref, $proposal, $choices, $oldMap[$ref] ?? null, $prior[$ref] ?? null);
-                $resolved[$ref] = $this->materialize($review, $proposal, $resolved, $choice, 'directory_resolutions.'.$ref);
+                if ($choice !== null && isset($names[$ref]) && ! isset($choices[$ref])) {
+                    $this->invalid('directory_resolutions.'.$ref, 'Confirm the existing entry before editing its translations.');
+                }
+                $resolved[$ref] = $this->materialize($review, $proposal, $resolved, $choice, $ref, $names[$ref] ?? []);
             }
         }
         $this->saveMap($review, $resolved);
@@ -81,23 +87,30 @@ final class PromiseDirectoryPublisher
     /**
      * @param array<string, mixed> $payload
      * @param array<string, string|null> $choices
+     * @param array<string, array<string, string>> $names
      */
-    public function publishStandalone(PromiseReviewDecision $review, array $payload, array $choices, ?PromiseReviewDecision $previous): void
+    public function publishStandalone(PromiseReviewDecision $review, array $payload, array $choices, ?PromiseReviewDecision $previous, array $names): void
     {
         $this->checkChoiceKeys($choices, ['entry']);
         $oldMap = $previous?->directoryMap?->getAttribute('resolved_uuids') ?? [];
         $choice = $this->choice('entry', $payload, $choices, $oldMap['entry'] ?? null, $previous?->revision?->getAttribute('payload'));
-        $record = $this->materialize($review, $payload, [], $choice, 'directory_resolutions.entry');
+        if ($choice !== null && isset($names['entry']) && ! isset($choices['entry'])) {
+            $this->invalid('directory_resolutions.entry', 'Confirm the existing entry before editing its translations.');
+        }
+        $this->checkNameKeys($names, $payload['type'] === 'office_term' ? [] : ['entry' => $payload]);
+        $record = $this->materialize($review, $payload, [], $choice, 'entry', $names['entry'] ?? []);
         $this->saveMap($review, ['entry' => $record]);
     }
 
     /**
      * @param array<string, mixed> $input
      * @param array<string, ApprovedPromiseRecord> $resolved
+     * @param array<string, string> $names
      */
-    private function materialize(PromiseReviewDecision $review, array $input, array $resolved, ?string $uuid, string $field): ApprovedPromiseRecord
+    private function materialize(PromiseReviewDecision $review, array $input, array $resolved, ?string $uuid, string $ref, array $names): ApprovedPromiseRecord
     {
         $type = $input['type'];
+        $field = 'directory_resolutions.'.$ref;
         $attributes = ['language' => $input['language'], 'approved_review_id' => $review->getKey()];
         if ($type === 'office_term') {
             $attributes += [
@@ -113,6 +126,12 @@ final class PromiseDirectoryPublisher
 
         $model = $this->model($type);
         if ($uuid === null) {
+            if ($type !== 'office_term') {
+                $attributes += [
+                    'name_translations' => $this->completeNames($input['language'], [...($input['name_translations'] ?? []), ...$names], $ref),
+                    'names_review_id' => $review->getKey(),
+                ];
+            }
             $record = $model::query()->create($attributes);
             if (! $record->exists) {
                 throw new LogicException('The approved directory record was not saved.');
@@ -121,7 +140,18 @@ final class PromiseDirectoryPublisher
             return $record;
         }
 
-        $record = $this->lookup($type, $uuid, $field);
+        $record = $this->lookup($type, $uuid, $field, forUpdate: $names !== []);
+        if ($record instanceof NamedDirectoryRecord && $names !== []) {
+            $translated = $this->completeNames($record->getAttribute('language'), [...$record->translations(), ...$names], $ref);
+            if ($translated !== $record->translations()) {
+                if ((string) $record->getAttribute('names_review_id') === (string) $review->getKey()) {
+                    $this->invalid("directory_names.$ref", 'Confirm consistent names for the same directory entry.');
+                }
+                if (! $record->update(['name_translations' => $translated, 'names_review_id' => $review->getKey()])) {
+                    throw new LogicException('The approved directory translations were not saved.');
+                }
+            }
+        }
         if ($type === 'office_term' && ($record->getAttribute('official_id') !== $attributes['official_id']
             || $record->getAttribute('institution_id') !== $attributes['institution_id'])) {
             $this->invalid($field, 'Choose an office term for the resolved official and institution, or explicitly create a new term.');
@@ -143,15 +173,49 @@ final class PromiseDirectoryPublisher
         return isset($input[$type.'_id']) ? $this->lookup($type, $input[$type.'_id'], $type.'_id') : null;
     }
 
-    private function lookup(string $type, string $uuid, string $field): ApprovedPromiseRecord
+    private function lookup(string $type, string $uuid, string $field, bool $forUpdate = false): ApprovedPromiseRecord
     {
         $model = $this->model($type);
-        $record = $model::query()->where('uuid', $uuid)->sharedLock()->first();
+        $query = $model::query()->where('uuid', $uuid);
+        $record = ($forUpdate ? $query->lockForUpdate() : $query->sharedLock())->first();
         if ($record === null) {
             $this->invalid($field, 'Choose an existing approved directory entry of the matching type.');
         }
 
         return $record;
+    }
+
+    /**
+     * @param array<string, string> $translations
+     * @return array<string, string>
+     */
+    private function completeNames(string $originalLanguage, array $translations, string $ref): array
+    {
+        $primary = strtolower(explode('-', $originalLanguage, 2)[0]);
+        $approved = [];
+        foreach (NamedDirectoryRecord::NAME_LOCALES as $locale) {
+            if ($locale === $primary) {
+                continue; // The preserved original supplies this locale, even with a regional tag.
+            }
+            $label = trim($translations[$locale] ?? '');
+            if ($label === '') {
+                $this->invalid("directory_names.$ref.$locale", 'Confirm a public name in this language before approving.');
+            }
+            $approved[$locale] = $label;
+        }
+
+        return $approved;
+    }
+
+    /**
+     * @param array<string, array<string, string>> $names
+     * @param array<string, array<string, mixed>> $proposals
+     */
+    private function checkNameKeys(array $names, array $proposals): void
+    {
+        foreach (array_diff_key($names, $proposals) as $ref => $_) {
+            $this->invalid('directory_names.'.$ref, 'This reference does not propose an official or institution.');
+        }
     }
 
     /** @return class-string<ApprovedPromiseRecord> */
@@ -202,9 +266,16 @@ final class PromiseDirectoryPublisher
             return;
         }
 
+        $names = [];
+        foreach ($records as $ref => $entry) {
+            if ($entry instanceof NamedDirectoryRecord && $entry->getAttribute('names_review_id') === $review->getKey()) {
+                $names[$ref] = $entry->translations();
+            }
+        }
         $record = PromiseReviewDirectoryMap::query()->create([
             'review_id' => $review->getKey(),
             'resolved_uuids' => array_map(fn (ApprovedPromiseRecord $record): string => $record->getAttribute('uuid'), $records),
+            'approved_names' => $names === [] ? null : $names,
         ]);
         if (! $record->exists) {
             throw new LogicException('The approved directory resolutions were not saved.');

@@ -16,11 +16,10 @@ use App\Models\Promises\PromiseSource;
 use App\Models\Promises\PromiseUpdate;
 use App\Models\Promises\PromiseSummary;
 use App\Enums\Promises\AssessmentStatus;
-use App\Models\Promises\PromiseOfficial;
 use App\Models\Promises\PromiseRevision;
 use App\Models\Promises\PromiseOfficeTerm;
-use App\Models\Promises\PromiseInstitution;
 use App\Models\Promises\PromiseContribution;
+use App\Models\Promises\NamedDirectoryRecord;
 use App\Models\Promises\PromisePublicVersion;
 use App\Models\Promises\ApprovedPromiseRecord;
 use App\Models\Promises\PromiseClassification;
@@ -34,7 +33,7 @@ final class PromisePublicProjection
     public const string PUBLIC_ACTOR_COLUMNS = 'id,uuid,name,surname';
 
     /** @return array<string, mixed> */
-    public static function card(PromisePublicVersion $head, string $today): array
+    public static function card(PromisePublicVersion $head, string $today, string $locale): array
     {
         $revision = $head->revision;
         $assessment = $head->getAttribute('latest_assessment_status') ?? AssessmentStatus::NotAssessed->value;
@@ -54,7 +53,7 @@ final class PromisePublicProjection
             'deadline_state' => ($revision->deadlinePeriod()?->stateOn($today, $assessment) ?? DeadlineState::Undated)->value,
             'assessment_status' => $assessment,
             'update_count' => (int) $head->getAttribute('timeline_count'),
-            'responsibilities' => $revision->responsibilities->map(self::responsibility(...))->all(),
+            'responsibilities' => $revision->responsibilities->map(static fn (PromiseResponsibility $row): array => self::responsibility($row, $locale))->all(),
         ];
     }
 
@@ -71,7 +70,7 @@ final class PromisePublicProjection
         $revision = $head->revision;
 
         return [
-            ...Arr::except(self::card($head, $today), ['deadline']),
+            ...Arr::except(self::card($head, $today, $locale), ['deadline']),
             'original' => self::original($revision),
             'deadlines' => ['original' => self::deadline($first), 'current' => self::deadline($revision)],
             'classifications' => $revision->classifications->map(
@@ -130,9 +129,19 @@ final class PromisePublicProjection
     }
 
     /** @return array<string, mixed> */
-    public static function directory(PromiseOfficial|PromiseInstitution $entry): array
+    public static function directory(NamedDirectoryRecord $entry, string $locale): array
     {
-        return ['id' => $entry->uuid, ...$entry->only(['name', 'language'])];
+        $name = $entry->getAttribute('name');
+        $language = $entry->getAttribute('language');
+        $translated = $entry->translations()[$locale] ?? null;
+
+        return [
+            'id' => $entry->getAttribute('uuid'),
+            'name' => $translated ?? $name,
+            'language' => $translated === null ? $language : $locale,
+            'original_name' => $name,
+            'original_language' => $language,
+        ];
     }
 
     /** @return array<string, mixed> */
@@ -142,15 +151,15 @@ final class PromisePublicProjection
     }
 
     /** @return array<string, mixed> */
-    public static function officeTerm(PromiseOfficeTerm $term): array
+    public static function officeTerm(PromiseOfficeTerm $term, string $locale): array
     {
         return [
             'id' => $term->uuid,
             ...$term->only(['role', 'language']),
             'starts_on' => $term->getAttribute('starts_on')?->toDateString(),
             'ends_on' => $term->getAttribute('ends_on')?->toDateString(),
-            'official' => self::directory($term->official),
-            'institution' => self::directory($term->institution),
+            'official' => self::directory($term->official, $locale),
+            'institution' => self::directory($term->institution, $locale),
         ];
     }
 
@@ -183,7 +192,7 @@ final class PromisePublicProjection
     public static function locales(): array
     {
         $fallback = config('app.fallback_locale');
-        $supported = ['ar', 'en', 'ku'];
+        $supported = NamedDirectoryRecord::NAME_LOCALES;
 
         return in_array($fallback, $supported, true)
             ? [$fallback, ...array_diff($supported, [$fallback])]
@@ -223,13 +232,22 @@ final class PromisePublicProjection
     }
 
     /** @return array<string, mixed> */
-    private static function responsibility(PromiseResponsibility $row): array
+    private static function responsibility(PromiseResponsibility $row, string $locale): array
     {
-        return Arr::only($row->getAttribute('attribution_snapshot'), [
+        $snapshot = Arr::only($row->getAttribute('attribution_snapshot'), [
             'official_id', 'official_name', 'official_language',
             'institution_id', 'institution_name', 'institution_language',
             'office_term_id', 'role', 'role_language', 'starts_on', 'ends_on',
         ]);
+        foreach (['official' => $row->official, 'institution' => $row->institution] as $kind => $entry) {
+            $translated = $entry?->translations()[$locale] ?? null;
+            if ($translated !== null) {
+                $snapshot[$kind.'_name'] = $translated;
+                $snapshot[$kind.'_language'] = $locale;
+            }
+        }
+
+        return $snapshot;
     }
 
     /** @return array<string, mixed> */

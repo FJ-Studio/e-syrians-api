@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Validator;
 use App\Enums\Promises\ClassificationKind;
 use App\Enums\Promises\DeadlineChangeKind;
 use App\Models\Promises\PromiseOfficeTerm;
+use App\Models\Promises\NamedDirectoryRecord;
 use Illuminate\Validation\ValidationException;
 
 final class ContributionPayload
@@ -222,7 +223,12 @@ final class ContributionPayload
             'starts_on' => ['nullable', 'date_format:Y-m-d'],
             'ends_on' => ['nullable', 'date_format:Y-m-d'],
             ...$this->referenceRules(array_diff_key(self::DIRECTORY, ['office_term' => true]), $bundled),
-        ] : [...$rules, 'name' => $this->text(1, 160)];
+        ] : [
+            ...$rules,
+            'name' => $this->text(1, 160),
+            'name_translations' => ['sometimes', 'array:'.implode(',', NamedDirectoryRecord::NAME_LOCALES)],
+            'name_translations.*' => $this->text(1, 160),
+        ];
     }
 
     /**

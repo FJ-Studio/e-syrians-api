@@ -15,13 +15,13 @@ final class PromiseReviewDirectoryMap extends Model
 
     protected $primaryKey = 'review_id';
 
-    protected $fillable = ['review_id', 'resolved_uuids'];
+    protected $fillable = ['review_id', 'resolved_uuids', 'approved_names'];
 
-    protected $hidden = ['review_id', 'resolved_uuids'];
+    protected $hidden = ['review_id', 'resolved_uuids', 'approved_names'];
 
     protected function casts(): array
     {
-        return ['resolved_uuids' => 'array'];
+        return ['resolved_uuids' => 'array', 'approved_names' => 'array'];
     }
 
     protected static function booted(): void

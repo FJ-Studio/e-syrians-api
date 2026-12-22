@@ -26,10 +26,11 @@ final readonly class PromiseEditorialService implements PromiseEditorialServiceC
         ReviewOutcome $outcome,
         ?string $reason,
         array $resolutions,
+        array $names = [],
     ): PromiseContribution {
         abort_unless($editor->hasRole('admin') && ! $editor->hasPendingDeletion(), 403);
 
-        return DB::transaction(function () use ($editor, $uuid, $expectedVersion, $outcome, $reason, $resolutions): PromiseContribution {
+        return DB::transaction(function () use ($editor, $uuid, $expectedVersion, $outcome, $reason, $resolutions, $names): PromiseContribution {
             // Authors use the same contribution-row lock when editing or submitting.
             $contribution = PromiseContribution::query()->where('uuid', $uuid)->lockForUpdate()->first();
             abort_if($contribution === null, 404);
@@ -70,7 +71,7 @@ final readonly class PromiseEditorialService implements PromiseEditorialServiceC
             }
 
             if ($outcome === ReviewOutcome::Approve) {
-                $this->publisher->publish($contribution, $review, $payload, $resolutions, $previous);
+                $this->publisher->publish($contribution, $review, $payload, $resolutions, $previous, $names);
             }
 
             $status = match ($outcome) {

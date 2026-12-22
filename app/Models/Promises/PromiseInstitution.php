@@ -8,11 +8,11 @@ use App\Enums\Promises\ContributionKind;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-class PromiseInstitution extends ApprovedPromiseRecord
+class PromiseInstitution extends NamedDirectoryRecord
 {
     use HasUuids;
 
-    protected $hidden = ['id', 'approved_review_id', 'approvedReview'];
+    protected $hidden = ['id', 'approved_review_id', 'approvedReview', 'names_review_id', 'namesReview'];
 
     /** @return list<string> */
     public function uniqueIds(): array

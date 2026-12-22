@@ -29,7 +29,10 @@ with a UUID tie-breaker; edits and timeline posts do not bump a promise.
 See [calendar and deadline rules](promise-tracker-calendar.md) for derived
 states, date windows and calendar ordering.
 
-Responsibility uses the approved historical office/official snapshot.
+Responsibility uses the approved historical office/official snapshot, with
+localized official and institution names from the directory when available.
+Directory search matches all approved spellings. See the
+[directory translations contract](promise-tracker-directory-translations.md).
 Attribution is separate: contributor, editor when applicable, and approver,
 with public names and UUIDs only. Deleted accounts use the localized
 deleted-user label. Pending/rejected content and private moderation notes

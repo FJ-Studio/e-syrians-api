@@ -17,6 +17,7 @@ use App\Models\Promises\PromiseOfficial;
 use App\Models\Promises\PromiseRevision;
 use App\Enums\Promises\ClassificationKind;
 use App\Models\Promises\PromiseInstitution;
+use App\Models\Promises\NamedDirectoryRecord;
 use App\Models\Promises\PromisePublicVersion;
 use App\Models\Promises\PromiseClassification;
 use App\Models\Promises\PromiseUpdateRevision;
@@ -50,7 +51,7 @@ final class PromisePublicController extends Controller
 
     private function browse(BrowsePromisesRequest $request, bool $calendar): JsonResponse
     {
-        return $this->read($request, function () use ($request, $calendar): array {
+        return $this->read($request, function (string $locale) use ($request, $calendar): array {
             $today = PromiseDeadlinePeriod::today();
             $filters = $request->validated();
             $records = $this->queries->listing($filters, $today, $calendar)->paginate($request->perPage(), page: $request->page());
@@ -59,7 +60,7 @@ final class PromisePublicController extends Controller
                 ...$this->page(
                     $records,
                     $calendar ? 'entries' : 'promises',
-                    static fn (PromisePublicVersion $head): array => Projection::card($head, $today)
+                    static fn (PromisePublicVersion $head): array => Projection::card($head, $today, $locale)
                 ),
                 'timezone' => PromiseDeadlinePeriod::TIMEZONE,
                 'as_of_on' => $today,
@@ -75,7 +76,7 @@ final class PromisePublicController extends Controller
             $head = $this->queries->head($uuid);
             $head->load([
                 'promise.submitter:'.Projection::PUBLIC_ACTOR_COLUMNS,
-                'revision.responsibilities',
+                'revision.responsibilities' => static fn ($parties) => $parties->withDirectoryNames(),
                 'revision.sources',
                 'revision.classifications',
                 ...array_map(static fn (string $relation): string => 'revision.'.$relation, self::REVIEW_ACTORS),
@@ -174,15 +175,15 @@ final class PromisePublicController extends Controller
     /** @param class-string<PromiseOfficial|PromiseInstitution> $model */
     private function directory(BrowsePromisesRequest $request, string $model, string $key): JsonResponse
     {
-        return $this->read($request, function () use ($request, $model, $key): array {
+        return $this->read($request, function (string $locale) use ($request, $model, $key): array {
             $query = $model::query()->humanApproved();
             $search = $request->validated('q');
             if (is_string($search)) {
-                $query->whereRaw("LOWER(name) LIKE LOWER(?) ESCAPE '!'", [PromisePublicQueries::searchPattern($search)]);
+                $query->matchingName(PromisePublicQueries::searchPattern($search));
             }
             $entries = $query->oldest('name')->orderBy('uuid')->paginate($request->perPage(), page: $request->page());
 
-            return $this->page($entries, $key, Projection::directory(...));
+            return $this->page($entries, $key, static fn (NamedDirectoryRecord $entry): array => Projection::directory($entry, $locale));
         });
     }
 
@@ -195,13 +196,13 @@ final class PromisePublicController extends Controller
             $terms = $entry->officeTerms()->humanApproved()
                 ->whereIn('official_id', PromiseOfficial::query()->humanApproved()->select('id'))
                 ->whereIn('institution_id', PromiseInstitution::query()->humanApproved()->select('id'))
-                ->with('official:id,uuid,name,language', 'institution:id,uuid,name,language')
+                ->with('official:'.NamedDirectoryRecord::PUBLIC_COLUMNS, 'institution:'.NamedDirectoryRecord::PUBLIC_COLUMNS)
                 ->latest('starts_on')->orderBy('uuid')->paginate($request->perPage(), page: $request->page());
 
             return [
-                ...Projection::directory($entry),
+                ...Projection::directory($entry, $locale),
                 'attribution' => Projection::reviewAttribution($entry, $locale),
-                ...$this->page($terms, 'office_terms', Projection::officeTerm(...)),
+                ...$this->page($terms, 'office_terms', static fn ($term): array => Projection::officeTerm($term, $locale)),
             ];
         });
     }

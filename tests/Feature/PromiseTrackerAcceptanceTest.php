@@ -55,8 +55,10 @@ it('takes a fictional promise from private submission through public tracking, s
         'deadline' => ['type' => 'month', 'value' => '2028-02', 'source_text' => 'Avant la fin de février', 'source_language' => 'fr'],
         'sources' => [$source],
         'directory_proposals' => [
-            ['ref' => 'director', 'type' => 'official', 'name' => 'Fictional Library Director', 'language' => 'en'],
-            ['ref' => 'library', 'type' => 'institution', 'name' => 'Fictional Library Service', 'language' => 'en'],
+            ['ref' => 'director', 'type' => 'official', 'name' => 'Fictional Library Director', 'language' => 'en',
+                'name_translations' => ['ar' => 'مدير المكتبة الخيالية', 'ku' => 'Birêveberê pirtûkxaneya xeyalî']],
+            ['ref' => 'library', 'type' => 'institution', 'name' => 'Fictional Library Service', 'language' => 'en',
+                'name_translations' => ['ar' => 'خدمة المكتبة الخيالية', 'ku' => 'Xizmeta pirtûkxaneya xeyalî']],
             ['ref' => 'term', 'type' => 'office_term', 'role' => 'Director', 'language' => 'en',
                 'official_proposal_ref' => 'director', 'institution_proposal_ref' => 'library', 'starts_on' => '2028-01-01'],
         ],

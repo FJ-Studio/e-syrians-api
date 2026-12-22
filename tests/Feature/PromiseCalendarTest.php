@@ -44,7 +44,8 @@ function calendarPublish(TestCase $test, User $author, User $reviewer, string $t
         'deadline' => $deadline,
         'sources' => [calendarSource()],
         'directory_proposals' => [
-            ['ref' => 'office', 'type' => 'institution', 'name' => 'Fictional calendar office', 'language' => 'en'],
+            ['ref' => 'office', 'type' => 'institution', 'name' => 'Fictional calendar office', 'language' => 'en',
+                'name_translations' => ['ar' => 'مكتب التقويم الخيالي', 'ku' => 'Ofîsa salnameyê ya xeyalî']],
         ],
         'responsibles' => [['institution_proposal_ref' => 'office']],
     ])->assertCreated()->json('data.id');

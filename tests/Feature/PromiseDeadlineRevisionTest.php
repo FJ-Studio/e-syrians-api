@@ -68,6 +68,7 @@ function deadlinePublish(
         'deadline' => $deadline,
         'directory_proposals' => [[
             'ref' => 'centre', 'type' => 'institution', 'name' => 'Fictional institution', 'language' => 'en',
+            'name_translations' => ['ar' => 'المؤسسة الخيالية', 'ku' => 'Saziya xeyalî'],
         ]],
         'responsibles' => [['institution_proposal_ref' => 'centre']],
         'sources' => [[...deadlineSource(), 'url' => 'https://example.org/fictional-original']],

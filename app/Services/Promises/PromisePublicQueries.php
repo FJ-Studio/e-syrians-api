@@ -72,7 +72,7 @@ final class PromisePublicQueries
             ]);
         }
         $this->deadlineFilters($query, $filters, $today);
-        $query->with('promise:id,uuid', 'revision.responsibilities');
+        $query->with(['promise:id,uuid', 'revision.responsibilities' => static fn ($parties) => $parties->withDirectoryNames()]);
 
         if ($calendar) {
             foreach (['deadline_start_on', 'deadline_end_on'] as $bound) {

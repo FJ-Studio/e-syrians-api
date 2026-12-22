@@ -6,6 +6,7 @@ namespace App\Models\Promises;
 
 use LogicException;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PromiseResponsibility extends Model
@@ -43,6 +44,13 @@ class PromiseResponsibility extends Model
     public function officeTerm(): BelongsTo
     {
         return $this->belongsTo(PromiseOfficeTerm::class, 'office_term_id');
+    }
+
+    /** @param Builder<self> $query */
+    protected function scopeWithDirectoryNames(Builder $query): void
+    {
+        $read = static fn ($entry) => $entry->humanApproved()->select(explode(',', NamedDirectoryRecord::PUBLIC_COLUMNS));
+        $query->with(['official' => $read, 'institution' => $read]);
     }
 
     protected static function booted(): void

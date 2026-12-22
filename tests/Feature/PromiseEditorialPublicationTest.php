@@ -41,8 +41,10 @@ function editorialBundle(): array
         'directory_proposals' => [
             ['ref' => 'term', 'type' => 'office_term', 'role' => 'Director', 'language' => 'en',
                 'official_proposal_ref' => 'person', 'institution_proposal_ref' => 'office', 'starts_on' => '2026-01-01'],
-            ['ref' => 'person', 'type' => 'official', 'name' => 'Fictional director', 'language' => 'en'],
-            ['ref' => 'office', 'type' => 'institution', 'name' => 'Fictional institution', 'language' => 'en'],
+            ['ref' => 'person', 'type' => 'official', 'name' => 'Fictional director', 'language' => 'en',
+                'name_translations' => ['ar' => 'المدير الخيالي', 'ku' => 'Birêveberê xeyalî']],
+            ['ref' => 'office', 'type' => 'institution', 'name' => 'Fictional institution', 'language' => 'en',
+                'name_translations' => ['ar' => 'المؤسسة الخيالية', 'ku' => 'Saziya xeyalî']],
         ],
         'responsibles' => [['office_term_proposal_ref' => 'term']],
         'sources' => [[
@@ -158,6 +160,7 @@ it('resolves an approved standalone entry and a bundled proposal to existing dir
     Sanctum::actingAs($member);
     $entry = $this->postJson('/promise-directory-submissions', [
         'type' => 'institution', 'name' => 'Canonical fictional office', 'language' => 'en',
+        'name_translations' => ['ar' => 'المكتب الخيالي', 'ku' => 'Ofîsa xeyalî'],
     ])->assertCreated()->json('data.id');
     $this->postJson("/promise-contributions/$entry/submit", ['expected_version' => 1])->assertOk();
     Sanctum::actingAs($admin);

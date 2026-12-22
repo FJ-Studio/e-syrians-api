@@ -38,6 +38,7 @@ final readonly class PromisePublisher
      *
      * @param array<string, mixed> $payload
      * @param array<string, string|null> $resolutions
+     * @param array<string, array<string, string>> $names
      */
     public function publish(
         PromiseContribution $contribution,
@@ -45,19 +46,26 @@ final readonly class PromisePublisher
         array $payload,
         array $resolutions,
         ?PromiseReviewDecision $previous,
+        array $names = [],
     ): void {
-        match ($contribution->getAttribute('kind')) {
-            ContributionKind::Promise => $this->publishPromise($contribution, $review, $payload, $resolutions, $previous),
+        $kind = $contribution->getAttribute('kind');
+        if ($names !== [] && ! in_array($kind, [ContributionKind::Promise, ContributionKind::Official, ContributionKind::Institution], true)) {
+            throw ValidationException::withMessages(['directory_names' => 'This contribution does not propose official or institution names.']);
+        }
+
+        match ($kind) {
+            ContributionKind::Promise => $this->publishPromise($contribution, $review, $payload, $resolutions, $previous, $names),
             ContributionKind::TimelineUpdate => $this->publishUpdate($contribution, $review, $payload, $resolutions, $previous),
             ContributionKind::DeadlineRevision => $this->publishDeadlineRevision($contribution, $review, $payload, $resolutions),
             ContributionKind::Assessment => $this->publishAssessment($contribution, $review, $payload, $resolutions),
-            default => $this->directory->publishStandalone($review, $payload, $resolutions, $previous),
+            default => $this->directory->publishStandalone($review, $payload, $resolutions, $previous, $names),
         };
     }
 
     /**
      * @param array<string, mixed> $payload
      * @param array<string, string|null> $resolutions
+     * @param array<string, array<string, string>> $names
      */
     private function publishPromise(
         PromiseContribution $contribution,
@@ -65,6 +73,7 @@ final readonly class PromisePublisher
         array $payload,
         array $resolutions,
         ?PromiseReviewDecision $previous,
+        array $names,
     ): void {
         $published = $previous?->publishedPromiseRevision;
         $target = $contribution->getAttribute('promise_id') ?? $published?->getAttribute('promise_id');
@@ -87,7 +96,7 @@ final readonly class PromisePublisher
             }
         }
 
-        $responsibilities = $this->directory->publishBundle($review, $payload, $resolutions, $previous);
+        $responsibilities = $this->directory->publishBundle($review, $payload, $resolutions, $previous, $names);
         $revision = $promise->revisions()->create([
             'approved_review_id' => $review->getKey(),
             'version' => ($currentRevision?->getAttribute('version') ?? 0) + 1,

@@ -44,8 +44,10 @@ function publicReadPublish(TestCase $test, User $author, User $reviewer, array $
         'statement_on' => '2026-12-01',
         'deadline' => ['type' => 'month', 'value' => '2027-06'],
         'directory_proposals' => [
-            ['ref' => 'director', 'type' => 'official', 'name' => 'Fictional director', 'language' => 'en'],
-            ['ref' => 'office', 'type' => 'institution', 'name' => 'Fictional water office', 'language' => 'en'],
+            ['ref' => 'director', 'type' => 'official', 'name' => 'Fictional director', 'language' => 'en',
+                'name_translations' => ['ar' => 'المدير الخيالي', 'ku' => 'Birêveberê xeyalî']],
+            ['ref' => 'office', 'type' => 'institution', 'name' => 'Fictional water office', 'language' => 'en',
+                'name_translations' => ['ar' => 'مكتب المياه الخيالي', 'ku' => 'Ofîsa avê ya xeyalî']],
             ['ref' => 'term', 'type' => 'office_term', 'role' => 'Director', 'language' => 'en',
                 'official_proposal_ref' => 'director', 'institution_proposal_ref' => 'office', 'starts_on' => '2026-01-01'],
         ],
@@ -86,7 +88,8 @@ it('lets guests browse only approved published promises, and separates responsib
         ->assertJsonPath('data.deadlines.current.type', 'month')
         ->assertJsonPath('data.deadlines.original.value', '2027-06')
         ->assertJsonPath('data.sources.0.url', publicReadSource()['url'])
-        ->assertJsonPath('data.responsibilities.0.official_name', 'Fictional director')
+        ->assertJsonPath('data.responsibilities.0.official_name', 'المدير الخيالي')
+        ->assertJsonPath('data.responsibilities.0.official_language', 'ar')
         ->assertJsonPath('data.attribution.contributor.id', (string) $author->uuid)
         ->assertJsonPath('data.attribution.approver.id', (string) $reviewer->uuid)
         ->assertJsonPath('data.attribution.editor', null)
@@ -173,9 +176,11 @@ it('lists only approved directory records and their office terms, and localizes 
         ->assertJsonPath('data.officials.0.id', $parties->official->uuid)->assertDontSee('Private proposed official');
     $this->getJson('/promises/institutions')->assertOk()->assertJsonPath('data.total', 1)
         ->assertJsonPath('data.institutions.0.id', $parties->institution->uuid);
-    $this->getJson('/promises/officials/'.$parties->official->uuid)->assertOk()
+    $this->getJson('/promises/officials/'.$parties->official->uuid, ['Accept-Language' => 'ku'])->assertOk()
         ->assertJsonPath('data.office_terms.0.role', 'Director')
+        ->assertJsonPath('data.office_terms.0.official.name', 'Birêveberê xeyalî')
         ->assertJsonPath('data.office_terms.0.institution.id', $parties->institution->uuid)
+        ->assertJsonPath('data.office_terms.0.institution.name', 'Ofîsa avê ya xeyalî')
         ->assertJsonPath('data.attribution.approver.id', (string) $reviewer->uuid);
     $this->getJson('/promises/institutions/'.$parties->institution->uuid.'?per_page=1&page=2')
         ->assertOk()->assertJsonPath('data.total', 1)->assertJsonPath('data.office_terms', []);

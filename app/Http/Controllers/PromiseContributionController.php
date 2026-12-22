@@ -135,6 +135,7 @@ final class PromiseContributionController extends Controller
             $request->outcome(),
             $request->validated('reason'),
             $request->validated('directory_resolutions', []),
+            $request->validated('directory_names', []),
         );
 
         return $this->detail($item);

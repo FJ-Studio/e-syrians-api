@@ -70,8 +70,9 @@ uses `original.text` instead of `excerpt`, and
 `current_summary`. Public attribution identifies the contributor,
 editor (if applicable), and approver using only public account fields;
 deleted users get a localized placeholder. Responsible officials,
-institutions and office terms are a separate snapshot of the approved
-attribution, unaffected by later directory renames.
+institutions and office terms are recorded in a snapshot of the approved
+attribution. The public response may display the directory’s separately
+approved names in the requested language without changing the snapshot.
 
 Timeline rows contain the published update UUID and its revision
 `version`, `body`, `original_language`, `published_at`, optional
@@ -151,7 +152,7 @@ and are hidden outside local/test environments.
 | `GET /editorial/promise-contributions` | Admin's paginated queue; defaults to `state=pending_review` |
 | `GET /editorial/promise-contributions/{contribution_uuid}` | Admin: private detail for any contribution kind |
 | `POST /editorial/promises`, `GET/PATCH /editorial/promises/{contribution_uuid}` | Admin's own private working promises, not published records |
-| `POST /editorial/promise-contributions/{contribution_uuid}/approve` | `expected_version`, optional `reason` and `directory_resolutions` |
+| `POST /editorial/promise-contributions/{contribution_uuid}/approve` | `expected_version`, optional `reason`, `directory_resolutions`, and `directory_names` |
 | `POST /editorial/promise-contributions/{contribution_uuid}/reject` or `/request-changes` | `expected_version`, required `reason`; no publication |
 | `POST /editorial/promises/{promise_uuid}/deadline-revisions` | `expected_public_version`, `kind` (`correction` or `extension`), `deadline`, `source`, `reason`, `announced_on` required for extensions |
 | `POST /editorial/promises/{promise_uuid}/assessments` | `expected_public_version`, `status`, `rationale`, and 1–20 citations in `evidence_source_ids`, `new_sources` or both |
@@ -179,7 +180,8 @@ office term; term dates are optional. Bundled proposals add a unique
 `ref` and can refer to other entries in the same bundle. On approval,
 `directory_resolutions` maps a bundle ref (or `entry` for a standalone
 proposal) to an existing UUID or null to create. Linking never renames
-an existing directory record.
+an existing directory record. See [Directory translations](promise-tracker-directory-translations.md)
+for localized reads and approval rules for alternate names.
 
 Drafts advance from `draft` to `pending_review` via submit. Timeline
 updates and staged editorial proposals enter `pending_review` directly.
