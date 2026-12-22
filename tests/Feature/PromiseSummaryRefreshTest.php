@@ -7,11 +7,10 @@ use App\Models\User;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
 use Illuminate\Support\Facades\DB;
+use App\Jobs\RefreshPromiseSummary;
 use Illuminate\Support\Facades\Http;
-use App\Enums\Promises\SummaryLocale;
 use App\Enums\Promises\SummaryStatus;
 use Illuminate\Support\Facades\Queue;
-use App\Jobs\RefreshMockPromiseSummary;
 use App\Enums\Promises\PublicationEvent;
 use Tests\Support\PromiseFoundationFixture;
 use App\Models\Promises\PromisePublicVersion;
@@ -35,21 +34,30 @@ afterEach(function (): void {
 
 final class RecordingPromiseSummaryProvider implements PromiseSummaryProvider
 {
-    /** @var list<array{input: PromiseSummaryInput, locale: SummaryLocale}> */
+    /** @var list<PromiseSummaryInput> */
     public array $calls = [];
 
     public function __construct(private readonly ?Closure $response = null)
     {
     }
 
-    public function generate(PromiseSummaryInput $input, SummaryLocale $locale): PromiseSummaryResult
+    public function generate(PromiseSummaryInput $input): PromiseSummaryResult
     {
-        $this->calls[] = ['input' => $input, 'locale' => $locale];
+        $this->calls[] = $input;
 
         return $this->response === null
-            ? new PromiseSummaryResult('Stub summary for '.$locale->value.' at version '.$input->content['public_version'].'.', 'test:stub')
-            : ($this->response)($input, $locale);
+            ? new PromiseSummaryResult('en', [
+                'ar' => 'Stub summary for ar at version '.$input->content['public_version'].'.',
+                'en' => 'Stub summary for en at version '.$input->content['public_version'].'.',
+                'ku' => 'Stub summary for ku at version '.$input->content['public_version'].'.',
+            ], null, 'test:stub')
+            : ($this->response)($input);
     }
+}
+
+function summaryBundle(string $text, string $model): PromiseSummaryResult
+{
+    return new PromiseSummaryResult('en', array_fill_keys(['ar', 'en', 'ku'], $text), null, $model);
 }
 
 function summaryRefreshRequest(PromisePublicVersion $version): PromiseSummaryRefreshRequest
@@ -93,9 +101,9 @@ it('dispatches only due current versions by explicit local opt-in and labels the
 
     $this->travel(2)->minutes();
     $this->artisan('promises:refresh-summaries', ['--mock' => true, '--limit' => 1])->assertSuccessful();
-    Queue::assertPushed(RefreshMockPromiseSummary::class, 1);
-    Queue::assertPushed(RefreshMockPromiseSummary::class, static fn (RefreshMockPromiseSummary $job): bool => $job->publicVersionId === $version->id);
-    $job = new RefreshMockPromiseSummary($version->id);
+    Queue::assertPushed(RefreshPromiseSummary::class, 1);
+    Queue::assertPushed(RefreshPromiseSummary::class, static fn (RefreshPromiseSummary $job): bool => $job->publicVersionId === $version->id && $job->mock);
+    $job = new RefreshPromiseSummary($version->id, mock: true);
     $refresher = resolve(PromiseSummaryRefresher::class);
     app()->instance('env', 'production');
     try {
@@ -111,6 +119,7 @@ it('dispatches only due current versions by explicit local opt-in and labels the
     $this->assertDatabaseHas('promise_summary_refresh_requests', ['public_version_id' => $version->id, 'attempts' => 1]);
     $this->getJson($path, ['Accept-Language' => 'ar'])->assertOk()
         ->assertJsonPath('data.original.language', 'en')
+        ->assertJsonPath('data.original.detected_language', null)
         ->assertJsonPath('data.current_summary.language', 'ar')
         ->assertJsonPath('data.current_summary.state', 'current')
         ->assertJsonPath('data.current_summary.is_preview', true)
@@ -131,15 +140,16 @@ it('refreshes all three languages from approved content only and exposes safe ve
     $uuid = $base->promise->uuid;
     $path = '/promises/'.$uuid;
     $level = DB::transactionLevel();
-    $provider = new RecordingPromiseSummaryProvider(function (PromiseSummaryInput $input, SummaryLocale $locale) use ($level): PromiseSummaryResult {
+    $provider = new RecordingPromiseSummaryProvider(function (PromiseSummaryInput $input) use ($level): PromiseSummaryResult {
         expect(DB::transactionLevel())->toBe($level);
+        $version = $input->content['public_version'];
 
-        return new PromiseSummaryResult('Summary for '.$locale->value.' at '.$input->content['public_version'].'.', 'test:fixture');
+        return new PromiseSummaryResult('en', ['ar' => "Summary for ar at $version.", 'en' => "Summary for en at $version.", 'ku' => "Summary for ku at $version."], null, 'test:fixture');
     });
     $worker = resolve(PromiseSummaryRefresher::class);
     $this->travel(2)->minutes();
     $worker->refresh($base->id, $provider);
-    expect(count($provider->calls))->toBe(3);
+    expect($provider->calls)->toHaveCount(1);
     $oldHash = $base->summaries()->where('language', 'en')->sole()->getAttribute('input_fingerprint');
 
     $public = summaryUpdate($this, $author, $uuid, 'An approved fictional timeline update.');
@@ -157,14 +167,14 @@ it('refreshes all three languages from approved content only and exposes safe ve
         ->assertJsonPath('data.current_summary.based_on_version', 1)
         ->assertJsonPath('data.current_summary.coverage.updates_included', 0);
     $worker->refresh($head->id, $provider);
-    expect(count($provider->calls))->toBe(3);
+    expect($provider->calls)->toHaveCount(1);
     $this->travel(2)->minutes();
     $worker->refresh($head->id, $provider);
     $worker->refresh($head->id, $provider);
-    expect(array_map(static fn (array $call) => $call['locale']->value, array_slice($provider->calls, 3)))->toBe(['ar', 'en', 'ku']);
-    $input = $provider->calls[3]['input'];
+    expect($provider->calls)->toHaveCount(2);
+    $input = $provider->calls[1];
     expect($input->content['updates'][0]['text'])->toBe('An approved fictional timeline update.')
-        ->and($input->content['promise']['language'])->toBe('en')
+        ->and($input->content['promise'])->not->toHaveKey('language')
         ->and($input->updatesTotal)->toBe(1);
     $encoded = json_encode($input->content, JSON_THROW_ON_ERROR);
     foreach (['private timeline', 'Pending replacement', 'Private reviewer', 'provider-token', 'https://', $author->email, $reviewer->email] as $secret) {
@@ -172,7 +182,7 @@ it('refreshes all three languages from approved content only and exposes safe ve
     }
     $newRows = $head->summaries()->get();
     expect($newRows->pluck('input_fingerprint')->unique()->count())->toBe(3)
-        ->and($newRows->firstWhere('language', SummaryLocale::English)->getAttribute('input_fingerprint'))->not->toBe($oldHash)
+        ->and($newRows->firstWhere('language', 'en')->getAttribute('input_fingerprint'))->not->toBe($oldHash)
         ->and($newRows->pluck('policy_version')->unique()->all())->toBe([PromiseSummaryInput::POLICY_VERSION]);
     $this->getJson($path, ['Accept-Language' => 'ku'])->assertOk()
         ->assertJsonPath('data.current_summary.text', 'Summary for ku at 2.')
@@ -200,7 +210,7 @@ it('bounds the snapshot to the latest approved updates and reports partial cover
     $this->travel(2)->minutes();
     $provider = new RecordingPromiseSummaryProvider();
     resolve(PromiseSummaryRefresher::class)->refresh($head->id, $provider);
-    $snapshot = $provider->calls[0]['input'];
+    $snapshot = $provider->calls[0];
     expect($snapshot->updatesIncluded)->toBe(20)->and($snapshot->updatesTotal)->toBe(22)
         ->and($snapshot->content['updates'][0]['text'])->toBe('Fictional timeline update 3.')
         ->and($snapshot->content['updates'][19]['text'])->toBe('Fictional timeline update 22.');
@@ -208,27 +218,22 @@ it('bounds the snapshot to the latest approved updates and reports partial cover
         ->assertJsonPath('data.current_summary.coverage', ['updates_total' => 22, 'updates_included' => 20]);
 });
 
-it('retries only failed locales with bounded cooldown, saves no provider error, and leaves valid older text stale', function (): void {
+it('retries the whole bundle with bounded cooldown, saves no provider error, and leaves valid older text stale', function (): void {
     [$base, , $reviewer] = summaryFixture();
     $worker = resolve(PromiseSummaryRefresher::class);
     $this->travel(2)->minutes();
     $worker->refresh($base->id, new RecordingPromiseSummaryProvider());
     $head = PromiseFoundationFixture::advance($base->revision, 2, PublicationEvent::UpdatePublished, $reviewer);
     $request = summaryRefreshRequest($head);
-    $provider = new RecordingPromiseSummaryProvider(static function (PromiseSummaryInput $input, SummaryLocale $locale): PromiseSummaryResult {
-        return match ($locale) {
-            SummaryLocale::English => throw new RuntimeException('Private provider error payload'),
-            SummaryLocale::Kurdish => new PromiseSummaryResult(str_repeat('a', 2001), 'test:other'),
-            SummaryLocale::Arabic => new PromiseSummaryResult('Successful Arabic fixture.', 'test:other'),
-        };
+    $provider = new RecordingPromiseSummaryProvider(static function (): PromiseSummaryResult {
+        throw new RuntimeException('Private provider error payload');
     });
     $this->travel(2)->minutes();
     $worker->refresh($head->id, $provider);
     $worker->refresh($head->id, $provider);
-    expect(count($provider->calls))->toBe(3)
+    expect($provider->calls)->toHaveCount(1)
         ->and($request->fresh()->getAttribute('attempts'))->toBe(1)
         ->and($request->fresh()->getAttribute('next_attempt_at'))->not->toBeNull();
-    $arabic = $head->summaries()->where('language', 'ar')->sole();
     $this->travel(1)->minute();
     $worker->refresh($head->id, $provider);
     $this->travel(2)->minutes();
@@ -236,10 +241,12 @@ it('retries only failed locales with bounded cooldown, saves no provider error, 
     $this->travel(1)->hour();
     $worker->refresh($head->id, $provider);
 
-    expect(array_map(static fn (array $call) => $call['locale']->value, $provider->calls))->toBe(['ar', 'en', 'ku', 'en', 'ku', 'en', 'ku'])
+    expect($provider->calls)->toHaveCount(3)
         ->and($request->fresh()->getAttribute('attempts'))->toBe(3)
         ->and($request->fresh()->getAttribute('finished_at'))->not->toBeNull()
-        ->and($arabic->fresh()->getAttribute('generated_at')->equalTo($arabic->getAttribute('generated_at')))->toBeTrue();
+        ->and($request->fresh()->getAttribute('detected_language'))->toBeNull()
+        ->and($head->summaries()->where('status', 'failed')->count())->toBe(3)
+        ->and($head->summaries()->whereNotNull('text')->exists())->toBeFalse();
     $this->assertDatabaseHas('promise_summaries', [
         'public_version_id' => $head->id, 'language' => 'en', 'status' => 'failed', 'text' => null,
     ]);
@@ -263,7 +270,7 @@ it('discards an in-flight result after a takedown and captures only the remainin
         $route = $wholePromise ? '/editorial/promises/'.$promise->uuid : '/editorial/promise-updates/'.$removed->uuid;
         $this->postJson($route.'/unpublish', ['expected_public_version' => 1, 'reason' => 'Private takedown note.'])->assertOk();
 
-        return new PromiseSummaryResult('A late result that includes removed text.', 'test:late');
+        return summaryBundle('A late result that includes removed text.', 'test:late');
     });
     $worker = resolve(PromiseSummaryRefresher::class);
     $worker->refresh($base->id, $provider);
@@ -285,7 +292,7 @@ it('discards an in-flight result after a takedown and captures only the remainin
     $head = $promise->latestPublicVersion()->firstOrFail();
     $cleanProvider = new RecordingPromiseSummaryProvider();
     $worker->refresh($head->id, $cleanProvider);
-    $input = $cleanProvider->calls[0]['input'];
+    $input = $cleanProvider->calls[0];
     expect($input->updatesTotal)->toBe(1)
         ->and($input->content['updates'][0]['text'])->toBe('Fictional text that remains.');
     $this->getJson($path, ['Accept-Language' => 'en'])->assertOk()
@@ -301,10 +308,11 @@ it('does not save a superseded response even if a newer approval did not cancel 
         Sanctum::actingAs($reviewer);
         $this->postJson("/editorial/promise-contributions/$update/approve", ['expected_version' => 1])->assertOk();
 
-        return new PromiseSummaryResult('A superseded result.', 'test:older');
+        return summaryBundle('A superseded result.', 'test:older');
     });
     resolve(PromiseSummaryRefresher::class)->refresh($base->id, $provider);
     expect($request->fresh()->getAttribute('cancelled_at'))->toBeNull()
+        ->and($request->fresh()->getAttribute('detected_language'))->toBeNull()
         ->and($base->summaries()->whereNotNull('text')->exists())->toBeFalse()
         ->and(count($provider->calls))->toBe(1)
         ->and(PromiseSummaryRefreshRequest::query()->ready()->sole()->getKey())->toBe($base->promise->latestPublicVersion()->firstOrFail()->id);
@@ -320,11 +328,11 @@ it('deduplicates an active lease and prevents an expired worker from overwriting
         $this->travel(3)->minutes();
         $worker->refresh($head->id, $replacement);
 
-        return new PromiseSummaryResult('Result from the expired lease.', 'test:expired');
+        return summaryBundle('Result from the expired lease.', 'test:expired');
     });
     $this->travel(2)->minutes();
     $worker->refresh($head->id, $superseded);
-    expect(count($replacement->calls))->toBe(3)
+    expect($replacement->calls)->toHaveCount(1)
         ->and(count($superseded->calls))->toBe(1)
         ->and($request->fresh()->getAttribute('attempts'))->toBe(2)
         ->and($head->summaries()->where('model_identifier', 'test:stub')->count())->toBe(3);

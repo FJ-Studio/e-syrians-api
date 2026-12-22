@@ -10,6 +10,7 @@ use LogicException;
 use Illuminate\Support\Str;
 use App\Enums\Promises\SummaryLocale;
 use App\Enums\Promises\SummaryStatus;
+use App\Models\Promises\PromiseSummary;
 use App\Models\Promises\PromisePublicVersion;
 use App\Models\Promises\PromiseSummaryRefreshRequest;
 
@@ -19,8 +20,6 @@ final class PromiseSummaryRefresher
 
     private const int LEASE_SECONDS = 120;
 
-    private const int MAX_SUMMARY_CHARACTERS = 2000;
-
     public function refresh(int $publicVersionId, PromiseSummaryProvider $provider): void
     {
         $request = PromiseSummaryRefreshRequest::query()->due(now())->find($publicVersionId);
@@ -28,42 +27,44 @@ final class PromiseSummaryRefresher
             return;
         }
         $token = (string) Str::uuid();
-        $claim = $this->claim($request, $token);
-        if ($claim === null) {
+        $input = $this->claim($request, $token);
+        if ($input === null) {
             return;
         }
 
-        $failed = false;
-        foreach ($claim['locales'] as $locale) {
-            // A stale job may be delivered after a newer approval or a takedown.
-            if (! PromiseSummaryRefreshRequest::query()->ready()->whereKey($publicVersionId)
-                ->where('lease_token', $token)->where('lease_expires_at', '>', now())->exists()) {
-                return;
-            }
-            $input = $claim['input'];
-            $result = $this->generate($provider, $input, $locale);
-            $failed = $failed || $result === null;
-            if (! $this->withLease($request, $token, static function (PromisePublicVersion $head) use ($locale, $input, $result): void {
-                $written = $head->summaries()->where('language', $locale->value)
-                    ->where('input_fingerprint', $input->fingerprint($locale))
-                    ->where('status', SummaryStatus::Pending->value)->whereNull('invalidated_at')->update([
-                        'status' => $result === null ? SummaryStatus::Failed->value : SummaryStatus::Current->value,
-                        'text' => $result?->text,
-                        'model_identifier' => $result?->modelIdentifier,
-                        'generated_at' => $result === null ? null : now(),
-                    ]);
-                if ($written !== 1) {
-                    throw new LogicException('The claimed localized summary was not updated.');
-                }
-            })) {
-                return;
-            }
+        if (! PromiseSummaryRefreshRequest::query()->ready()->whereKey($publicVersionId)
+            ->where('lease_token', $token)->where('lease_expires_at', '>', now())->exists()) {
+            return;
         }
 
-        $this->withLease($request, $token, function (PromisePublicVersion $head, PromiseSummaryRefreshRequest $locked) use ($failed): void {
+        try {
+            $result = $provider->generate($input);
+        } catch (Throwable) {
+            // Provider errors may include private payload or credential information.
+            $result = null;
+        }
+
+        $this->withLease($request, $token, function (PromisePublicVersion $head, PromiseSummaryRefreshRequest $locked) use ($input, $result): void {
+            if ($result === null) {
+                $this->failPending($head);
+            } else {
+                $generatedAt = now();
+                foreach ($result->texts as $language => $text) {
+                    $summary = $head->summaries()->firstOrNew(['language' => $language]);
+                    $this->saveSummary($summary, $input, $language, [
+                        'status' => SummaryStatus::Current,
+                        'text' => $text,
+                        'model_identifier' => $result->modelIdentifier,
+                        'generated_at' => $generatedAt,
+                    ]);
+                }
+            }
+
             $attempts = $locked->getAttribute('attempts');
-            $retry = $failed && $attempts < self::MAX_ATTEMPTS;
+            $retry = $result === null && $attempts < self::MAX_ATTEMPTS;
             $this->save($locked, [
+                'detected_language' => $result !== null && $result->modelIdentifier !== MockPromiseSummaryProvider::MODEL_IDENTIFIER
+                    ? $result->detectedLanguage : null,
                 'lease_token' => null,
                 'lease_expires_at' => null,
                 'finished_at' => $retry ? null : now(),
@@ -72,8 +73,7 @@ final class PromiseSummaryRefresher
         });
     }
 
-    /** @return array{input: PromiseSummaryInput, locales: list<SummaryLocale>}|null */
-    private function claim(PromiseSummaryRefreshRequest $request, string $token): ?array
+    private function claim(PromiseSummaryRefreshRequest $request, string $token): ?PromiseSummaryInput
     {
         $claim = null;
         $current = $request->withCurrentPublication(function (PromisePublicVersion $head, PromiseSummaryRefreshRequest $locked) use ($token, &$claim): void {
@@ -84,50 +84,27 @@ final class PromiseSummaryRefresher
             }
             $attempts = $locked->getAttribute('attempts');
             if ($attempts >= self::MAX_ATTEMPTS) {
-                // A crashed last attempt may have left some locales pending.
-                $head->summaries()->where('status', SummaryStatus::Pending->value)
-                    ->whereNull('invalidated_at')->update(['status' => SummaryStatus::Failed->value, 'text' => null]);
+                $this->failPending($head);
                 $this->finish($locked);
 
                 return;
             }
 
             $input = PromiseSummaryInput::capture($head);
-            if ($input === null) {
+            if ($input === null || $head->summaries()->whereNotNull('invalidated_at')->exists()) {
                 $this->finish($locked);
 
                 return;
             }
 
-            $locales = [];
             foreach (SummaryLocale::cases() as $locale) {
-                $hash = $input->fingerprint($locale);
                 $summary = $head->summaries()->firstOrNew(['language' => $locale->value]);
-                if ($summary->getAttribute('invalidated_at') !== null
-                    || ($summary->getAttribute('status') === SummaryStatus::Current
-                        && $summary->getAttribute('input_fingerprint') === $hash
-                        && $summary->getAttribute('text') !== null)) {
-                    continue;
-                }
-                $summary->forceFill([
+                $this->saveSummary($summary, $input, $locale->value, [
                     'status' => SummaryStatus::Pending,
                     'text' => null,
-                    'input_fingerprint' => $hash,
-                    'policy_version' => PromiseSummaryInput::POLICY_VERSION,
                     'model_identifier' => null,
                     'generated_at' => null,
-                    'updates_total' => $input->updatesTotal,
-                    'updates_included' => $input->updatesIncluded,
                 ]);
-                if (! $summary->save()) {
-                    throw new LogicException('The pending localized summary was not saved.');
-                }
-                $locales[] = $locale;
-            }
-            if ($locales === []) {
-                $this->finish($locked);
-
-                return;
             }
 
             $this->save($locked, [
@@ -136,7 +113,7 @@ final class PromiseSummaryRefresher
                 'lease_token' => $token,
                 'lease_expires_at' => $now->addSeconds(self::LEASE_SECONDS),
             ]);
-            $claim = ['input' => $input, 'locales' => $locales];
+            $claim = $input;
         });
 
         return $current ? $claim : null;
@@ -145,34 +122,32 @@ final class PromiseSummaryRefresher
     /**
      * @param Closure(PromisePublicVersion, PromiseSummaryRefreshRequest): void $effect
      */
-    private function withLease(PromiseSummaryRefreshRequest $request, string $token, Closure $effect): bool
+    private function withLease(PromiseSummaryRefreshRequest $request, string $token, Closure $effect): void
     {
-        $applied = false;
-        $current = $request->withCurrentPublication(static function (PromisePublicVersion $head, PromiseSummaryRefreshRequest $locked) use ($token, $effect, &$applied): void {
-            $applied = $locked->holdsLease($token, now());
-            if ($applied) {
+        $request->withCurrentPublication(static function (PromisePublicVersion $head, PromiseSummaryRefreshRequest $locked) use ($token, $effect): void {
+            if ($locked->holdsLease($token, now())) {
                 $effect($head, $locked);
             }
         });
-
-        return $current && $applied;
     }
 
-    private function generate(PromiseSummaryProvider $provider, PromiseSummaryInput $input, SummaryLocale $locale): ?PromiseSummaryResult
+    private function failPending(PromisePublicVersion $head): void
     {
-        try {
-            $result = $provider->generate($input, $locale);
-            $text = trim($result->text);
-            if ($text !== '' && mb_check_encoding($text, 'UTF-8') && mb_strlen($text) <= self::MAX_SUMMARY_CHARACTERS
-                && preg_match('/\A[A-Za-z0-9][A-Za-z0-9_.:\/-]{0,119}\z/', $result->modelIdentifier) === 1) {
-                return new PromiseSummaryResult($text, $result->modelIdentifier);
-            }
-        } catch (Throwable) {
-            // Do not store or log provider errors: payloads can contain source
-            // text and, in a future provider, configuration or credentials.
-        }
+        $head->summaries()->where('status', SummaryStatus::Pending->value)
+            ->whereNull('invalidated_at')->update(['status' => SummaryStatus::Failed->value, 'text' => null]);
+    }
 
-        return null;
+    /** @param array<string, mixed> $changes */
+    private function saveSummary(PromiseSummary $summary, PromiseSummaryInput $input, string $language, array $changes): void
+    {
+        if ($summary->getAttribute('invalidated_at') !== null || ! $summary->forceFill($changes + [
+            'input_fingerprint' => $input->fingerprint($language),
+            'policy_version' => PromiseSummaryInput::POLICY_VERSION,
+            'updates_total' => $input->updatesTotal,
+            'updates_included' => $input->updatesIncluded,
+        ])->save()) {
+            throw new LogicException('The localized summary was not saved.');
+        }
     }
 
     private function finish(PromiseSummaryRefreshRequest $request): void

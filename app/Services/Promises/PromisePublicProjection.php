@@ -71,7 +71,10 @@ final class PromisePublicProjection
 
         return [
             ...Arr::except(self::card($head, $today, $locale), ['deadline']),
-            'original' => self::original($revision),
+            'original' => [
+                ...self::original($revision),
+                'detected_language' => $head->summaryRefreshRequest?->getAttribute('detected_language'),
+            ],
             'deadlines' => ['original' => self::deadline($first), 'current' => self::deadline($revision)],
             'classifications' => $revision->classifications->map(
                 static fn (PromiseClassification $classification): array => self::classification($classification, $locale),

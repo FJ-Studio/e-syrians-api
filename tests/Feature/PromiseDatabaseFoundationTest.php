@@ -265,18 +265,18 @@ it('uniquely persists summaries per approved public version and locale', functio
     $first = Fixture::published(User::factory()->create(), $reviewer);
     $attributes = ['input_fingerprint' => hash('sha256', 'fictional input v1'), 'policy_version' => 'test-v1'];
     foreach (SummaryLocale::cases() as $locale) {
-        $summary = $first->summaries()->forceCreate($attributes + ['language' => $locale]);
+        $summary = $first->summaries()->forceCreate($attributes + ['language' => $locale->value]);
         expect($summary->refresh()->status)->toBe(SummaryStatus::Pending)
             ->and($summary->publicVersion->is($first))->toBeTrue()
             ->and($summary->toArray())->not->toHaveKey('input_fingerprint');
     }
-    expect(fn () => $first->summaries()->forceCreate($attributes + ['language' => SummaryLocale::English]))
+    expect(fn () => $first->summaries()->forceCreate($attributes + ['language' => SummaryLocale::English->value]))
         ->toThrow(QueryException::class);
     $next = Fixture::advance($first->revision, 2, PublicationEvent::UpdatePublished, $reviewer);
     $new = $next->summaries()->forceCreate([
         'input_fingerprint' => hash('sha256', 'fictional input v2'),
         'policy_version' => 'test-v1',
-        'language' => SummaryLocale::English,
+        'language' => SummaryLocale::English->value,
     ]);
     expect($first->summaries()->count())->toBe(3)
         ->and($first->promise->latestPublicVersion->summaries->first()->is($new))->toBeTrue();

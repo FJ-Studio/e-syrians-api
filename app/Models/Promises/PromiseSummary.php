@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Models\Promises;
 
-use App\Enums\Promises\SummaryLocale;
 use App\Enums\Promises\SummaryStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,7 +21,6 @@ class PromiseSummary extends Model
     protected function casts(): array
     {
         return [
-            'language' => SummaryLocale::class,
             'status' => SummaryStatus::class,
             'generated_at' => 'immutable_datetime',
             'invalidated_at' => 'immutable_datetime',

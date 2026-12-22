@@ -49,5 +49,5 @@ after an additive update. If there is no safe summary, its text is null and
 the response explicitly points to the original. Reads never generate,
 refresh or enqueue summaries.
 
-See [mocked summary refresh](promise-tracker-summary-refresh.md) for
+See [background summary refresh](promise-tracker-summary-refresh.md) for
 preview and coverage metadata and the local-only review workflow.

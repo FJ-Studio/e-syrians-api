@@ -26,7 +26,8 @@ final class PromiseFoundationFixture
         return PromiseReviewDecision::factory()->for($input, 'revision')->for($reviewer, 'reviewer')->create();
     }
 
-    public static function published(User $author, User $reviewer): PromisePublicVersion
+    /** @param array{original_title?: string, original_text?: string, original_language?: string} $original */
+    public static function published(User $author, User $reviewer, array $original = []): PromisePublicVersion
     {
         $promise = Promise::factory()->for($author, 'submitter')->create([
             'publication_status' => PublicationStatus::Published,
@@ -38,7 +39,7 @@ final class PromiseFoundationFixture
             'edited_by' => $author->id,
         ]);
         $review = self::approve($input, $reviewer);
-        $revision = PromiseRevision::forceCreate([
+        $revision = PromiseRevision::forceCreate($original + [
             'promise_id' => $promise->id,
             'approved_review_id' => $review->id,
             'version' => 1,

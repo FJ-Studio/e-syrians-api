@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Promises;
 
-use App\Enums\Promises\SummaryLocale;
-
 /** Local fixture output, not a translation or a provider integration. */
 final class MockPromiseSummaryProvider implements PromiseSummaryProvider
 {
@@ -16,14 +14,12 @@ final class MockPromiseSummaryProvider implements PromiseSummaryProvider
         return app()->environment('local', 'testing');
     }
 
-    public function generate(PromiseSummaryInput $input, SummaryLocale $locale): PromiseSummaryResult
+    public function generate(PromiseSummaryInput $input): PromiseSummaryResult
     {
-        $label = match ($locale) {
-            SummaryLocale::Arabic => 'نموذج تجريبي للملخص — لم يُنشأ بالذكاء الاصطناعي.',
-            SummaryLocale::English => 'Mock summary preview — not AI-generated.',
-            SummaryLocale::Kurdish => 'Nimûneya kurtasiyê — ji hêla AI ve nehatiye çêkirin.',
-        };
-
-        return new PromiseSummaryResult($label."\n".$input->title, self::MODEL_IDENTIFIER);
+        return new PromiseSummaryResult(PromiseSummaryResult::UNDETERMINED, [
+            'ar' => "نموذج تجريبي للملخص — لم يُنشأ بالذكاء الاصطناعي.\n".$input->title,
+            'en' => "Mock summary preview — not AI-generated.\n".$input->title,
+            'ku' => "Nimûneya kurtasiyê — ji hêla AI ve nehatiye çêkirin.\n".$input->title,
+        ], null, self::MODEL_IDENTIFIER);
     }
 }

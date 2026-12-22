@@ -79,6 +79,7 @@ final class PromisePublicController extends Controller
                 'revision.responsibilities' => static fn ($parties) => $parties->withDirectoryNames(),
                 'revision.sources',
                 'revision.classifications',
+                'summaryRefreshRequest:public_version_id,detected_language',
                 ...array_map(static fn (string $relation): string => 'revision.'.$relation, self::REVIEW_ACTORS),
             ]);
             $first = $head->promise->publicVersions()->publiclyVisible()

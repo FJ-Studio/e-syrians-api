@@ -54,6 +54,12 @@ class PromisePublicVersion extends Model
         return $this->hasMany(PromiseSummary::class, 'public_version_id');
     }
 
+    /** @return HasOne<PromiseSummaryRefreshRequest, $this> */
+    public function summaryRefreshRequest(): HasOne
+    {
+        return $this->hasOne(PromiseSummaryRefreshRequest::class, 'public_version_id');
+    }
+
     /** @return BelongsTo<PromiseUpdate, $this> */
     public function takenDownUpdate(): BelongsTo
     {

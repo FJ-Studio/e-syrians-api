@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Services\Promises;
 
 use Illuminate\Support\Arr;
-use App\Enums\Promises\SummaryLocale;
 use App\Models\Promises\PromiseSource;
 use App\Models\Promises\PromisePublicVersion;
 use App\Models\Promises\PromiseUpdateRevision;
@@ -13,7 +12,7 @@ use App\Models\Promises\PromiseUpdateRevision;
 /** Bounded input; provider code never receives models, account data or source URLs. */
 final readonly class PromiseSummaryInput
 {
-    public const string POLICY_VERSION = 'promise-summary-v1';
+    public const string POLICY_VERSION = 'promise-summary-v2';
 
     public const int UPDATE_LIMIT = 20;
 
@@ -56,7 +55,6 @@ final readonly class PromiseSummaryInput
             'promise' => [
                 'revision' => $revision->getAttribute('version'),
                 'title' => $title,
-                'language' => $revision->getAttribute('original_language'),
                 'text' => mb_substr($revision->getAttribute('original_text'), 0, 10000),
                 'statement_on' => $revision->getAttribute('statement_on')?->toDateString(),
                 'deadline' => [
@@ -74,11 +72,11 @@ final readonly class PromiseSummaryInput
         ], $total, count($updates));
     }
 
-    public function fingerprint(SummaryLocale $locale): string
+    public function fingerprint(string $language): string
     {
         // The projection's fixed field/row order is part of the policy version.
         return hash('sha256', json_encode(
-            [self::POLICY_VERSION, $locale->value, $this->content],
+            [self::POLICY_VERSION, $language, $this->content],
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES,
         ));
     }

@@ -1,8 +1,9 @@
 # Promise Tracker API contract
 
 Reference for the API on the `promises-tracker` branch. This describes the
-backend under review, not a deployed feature. No live summary provider,
-approval dashboard, client screens, or verification changes are included.
+backend under review, not a deployed feature. The OpenAI summary provider
+is disabled by default. No approval dashboard, client screens, or
+verification changes are included.
 
 ## Conventions and access
 
@@ -126,6 +127,9 @@ or deadline revision needs a fresh assessment.
 (`ku`) presentation with a configured fallback. Responses include
 `Content-Language` and vary by `Accept-Language`. Original content and
 source language are never replaced; an author can use another language.
+Detail includes `original.detected_language`: null before successful detection
+for the current version, `und` if undetermined, otherwise a lowercase
+language code derived from the published original title and statement.
 
 `current_summary` includes `language`, `text`, `state`,
 `based_on_version`, `generated_at`, `coverage` (total/included approved
@@ -134,9 +138,10 @@ updates for that version), `is_ai_generated`, `is_preview`, and
 `unavailable`. An earlier safe summary can be marked stale; if no safe
 summary exists, text is null and `fallback` is `original`. Public reads
 do not dispatch or generate summaries, and never return raw prompts,
-fingerprints, or model metadata. The current worker uses only local
-mock previews; those have `is_preview: true`, `is_ai_generated: false`,
-and are hidden outside local/test environments.
+fingerprints, or model metadata. When enabled, the background worker generates
+all three app languages together and stores an additional original-language
+summary if needed. Local mock previews have `is_preview: true`,
+`is_ai_generated: false`, and are hidden outside local/test environments.
 
 ## Contributions and editorial actions
 
