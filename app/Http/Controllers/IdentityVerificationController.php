@@ -5,16 +5,19 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use Illuminate\Support\Str;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Http\JsonResponse;
 use App\Services\IdentityStoreGateway;
 use App\Services\IdentityStoreCheckout;
 use App\Services\AppStoreSandboxService;
+use App\Models\IdentityVerificationCredit;
 use App\Services\IdentityVerificationStatus;
 use App\Services\IdentityVerificationService;
 use App\Services\IdentityVerificationCheckout;
 use App\Contracts\IdentitySandboxServiceContract;
+use App\Services\IdentityVerificationEligibility;
 
 class IdentityVerificationController extends IdentitySandboxController
 {
@@ -48,9 +51,24 @@ class IdentityVerificationController extends IdentitySandboxController
     /** @return array<string, mixed> */
     protected function summaryData(User $user): array
     {
+        $sandbox = $this->storeSandbox();
+        $approved = ! $sandbox && resolve(IdentityVerificationStatus::class)->approved($user);
+        $account = ['state' => $approved ? 'verified' : 'not_verified', 'refresh_credit' => null];
+        if (! $sandbox && ! $approved && IdentityVerificationStatus::enabled()
+            && resolve(IdentityVerificationEligibility::class)->evaluate($user)['reason_code'] === 'legacy_approval_unresolved') {
+            $credit = IdentityVerificationCredit::query()->where('owner_id', $user->id)
+                ->where('status', 'approved')->whereNotNull('provider_session_id')->whereDoesntHave('attempt')
+                ->latest('id')->first();
+            $recoverable = $credit !== null && Str::isUuid($credit->attempt_uuid ?? '')
+                && Str::isUuid($credit->provider_session_id ?? '');
+            $account = ['state' => $recoverable ? 'sync_required' : 'review_required',
+                'refresh_credit' => $recoverable ? $credit->uuid : null];
+        }
+
         return [
             ...parent::summaryData($user),
-            'account_approved' => resolve(IdentityVerificationStatus::class)->approved($user),
+            'account_approved' => $approved,
+            'account_verification' => $account,
             'can_purchase' => ! $this->storeSandbox() && $this->checkout->ready(),
             'price_minor' => IdentityVerificationCheckout::AMOUNT,
             'currency' => strtoupper(IdentityVerificationCheckout::CURRENCY),

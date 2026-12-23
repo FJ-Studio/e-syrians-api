@@ -31,6 +31,19 @@ class IdentityStoreCheckout
         return ['ios' => $this->saleProduct('ios', $wallet instanceof AppStoreSandboxService), 'android' => $this->saleProduct('android')];
     }
 
+    /** Safe availability reasons for the current wallet, never credential details. */
+    public function availability(IdentitySandboxServiceContract $wallet, array $products): array
+    {
+        $result = [];
+        foreach (['ios', 'android'] as $platform) {
+            $flag = $platform === 'ios' && $wallet instanceof AppStoreSandboxService ? 'sandbox_enabled' : 'enabled';
+            $result[$platform] = $products[$platform] !== null ? 'available'
+                : (config("identity-verification.store.{$platform}.{$flag}") !== true ? 'sales_paused' : 'unavailable');
+        }
+
+        return $result;
+    }
+
     /** @return array{ios: ?string, android: ?string} */
     public function recoveryProducts(IdentitySandboxServiceContract $wallet): array
     {
