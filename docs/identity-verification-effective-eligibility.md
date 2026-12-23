@@ -87,6 +87,16 @@ Turning enforcement on would therefore change legacy badges: a read-only legacy
 inventory, transition policy and explicit rollout approval are required first.
 No production legacy account is changed by this checkpoint.
 
+The explicit owner refresh endpoint now supports recovering an older approved
+credit when matching or enforcement is enabled. It requires the original attempt
+UUID and session reference. The shared authenticated Didit observation validates
+the live environment, session, vendor correlation and configured workflow before
+the transaction commits. It then applies the existing matching/lifecycle rules;
+there is no legacy badge exception, free credit, bulk import or repair on a read.
+Missing references require review instead of guessing. Historical creation order
+is preserved so a late recovery cannot supersede a newer established check.
+See [the review checkpoint](identity-verification-review-fixes.md).
+
 Turning matching off pauses comparison/lifecycle writers, not the reader's
 requirements. Turning enforcement off explicitly restores the old credit-based
 display, which can show an old approval despite a modern withdrawal. That is an

@@ -38,6 +38,28 @@ class IdentityVerificationService extends IdentitySandboxService
             $this->lockUser($user);
             $entry = IdentityVerificationCredit::query()->where('owner_id', $user->id)->where('uuid', $credit)->lockForUpdate()->firstOrFail();
             $attempt = IdentityVerificationAttempt::query()->where('credit_id', $entry->id)->first();
+            if ($attempt === null && $entry->status === 'approved'
+                && (IdentityVerificationMatching::enabled() || IdentityVerificationStatus::enabled())) {
+                // Explicit, owner-initiated recovery only. The shared sync below
+                // authenticates the original session/vendor reference/workflow
+                // before this transaction can commit any attempt or binding.
+                abort_unless(
+                    Str::isUuid($entry->attempt_uuid ?? '')
+                    && Str::isUuid($entry->provider_session_id ?? '')
+                    && filled(config('identity-verification.didit.workflow')),
+                    409,
+                    'identity_verification_legacy_recovery_unavailable'
+                );
+                $attempt = IdentityVerificationAttempt::query()->create([
+                    'uuid' => $entry->attempt_uuid, 'user_id' => $user->id, 'credit_id' => $entry->id,
+                    'provider_session_id' => $entry->provider_session_id,
+                    'workflow_id' => config('identity-verification.didit.workflow'),
+                    'application_id' => config('identity-verification.didit.application_id') ?: null,
+                    'consented_at' => $entry->consented_at,
+                    // Import time must not make an older check supersede a renewal.
+                    'created_at' => $entry->consented_at ?? $entry->created_at,
+                ]);
+            }
             if ($attempt === null) {
                 // Preserve the legacy wallet flow, without inventing/backfilling
                 // an attempt or treating an email as provider correlation.
