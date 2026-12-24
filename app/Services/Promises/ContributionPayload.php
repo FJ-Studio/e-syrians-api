@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Validator;
 use App\Enums\Promises\ClassificationKind;
 use App\Enums\Promises\DeadlineChangeKind;
 use App\Models\Promises\PromiseOfficeTerm;
+use App\Models\Promises\PromiseInstitution;
 use App\Models\Promises\NamedDirectoryRecord;
 use Illuminate\Validation\ValidationException;
 
@@ -148,6 +149,12 @@ final class ContributionPayload
             }
         } elseif ($kind === ContributionKind::OfficeTerm) {
             $this->validateOfficeTerm($data, [], '');
+        } elseif ($kind === ContributionKind::Official && isset($data['office_term'])) {
+            $this->validateNested($data['office_term'], $this->institutionalRoleRules(), 'office_term');
+            if (! PromiseInstitution::query()->humanApproved()->where('uuid', $data['office_term']['institution_id'])->exists()) {
+                $this->invalid('office_term.institution_id', 'Choose an existing approved institution.');
+            }
+            $this->validateOfficeTermDates($data['office_term'], 'office_term.');
         }
 
         return $data;
@@ -228,6 +235,21 @@ final class ContributionPayload
             'name' => $this->text(1, 160),
             'name_translations' => ['sometimes', 'array:'.implode(',', NamedDirectoryRecord::NAME_LOCALES)],
             'name_translations.*' => $this->text(1, 160),
+            ...($kind === ContributionKind::Official && ! $bundled ? [
+                'office_term' => ['sometimes', 'nullable', 'array'],
+            ] : []),
+        ];
+    }
+
+    /** @return array<string, array<mixed>> */
+    private function institutionalRoleRules(): array
+    {
+        return [
+            'role' => $this->text(1, 160),
+            'language' => ['required', 'string', 'max:63', self::LANGUAGE],
+            'institution_id' => ['bail', 'required', 'uuid', Rule::exists('promise_institutions', 'uuid')],
+            'starts_on' => ['nullable', 'date_format:Y-m-d'],
+            'ends_on' => ['nullable', 'date_format:Y-m-d'],
         ];
     }
 
@@ -294,6 +316,12 @@ final class ContributionPayload
                 $this->invalid($path.$type.'_id', 'An office term needs both an official and an institution.');
             }
         }
+        $this->validateOfficeTermDates($data, $path);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function validateOfficeTermDates(array $data, string $path): void
+    {
         if (isset($data['starts_on'], $data['ends_on']) && $data['ends_on'] < $data['starts_on']) {
             $this->invalid($path.'ends_on', 'The end date must not be before the start date.');
         }

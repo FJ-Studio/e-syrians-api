@@ -188,6 +188,67 @@ proposal) to an existing UUID or null to create. Linking never renames
 an existing directory record. See [Directory translations](promise-tracker-directory-translations.md)
 for localized reads and approval rules for alternate names.
 
+### A person with an optional institutional role
+
+`POST /promise-directory-submissions` also accepts a standalone `official`
+with an optional `office_term`. This is **one contribution and one editorial
+decision**, not a person submission followed by a separately approved role.
+
+```json
+{
+  "type": "official",
+  "name": "سلمى المثال",
+  "language": "ar",
+  "name_translations": { "en": "Salma Example", "ku": "Selma Mînak" },
+  "office_term": {
+    "institution_id": "11111111-1111-4111-8111-111111111111",
+    "role": "Public library director",
+    "language": "en",
+    "starts_on": "2028-02-29",
+    "ends_on": null
+  }
+}
+```
+
+The institution UUID above is illustrative; callers must select an existing,
+human-approved institution. A pending institution proposal cannot be used.
+When `office_term` is present and non-null, `institution_id`, plain-text `role`
+(1–160 characters), and `language` are required. Dates are optional civil
+`YYYY-MM-DD` values; an end cannot precede a known start. The person's language
+and role's language are independent. The person is implicit: a nested
+`official_id`, proposal reference, `type`, or publication field is rejected.
+Nested roles are not accepted on institution or bundled promise proposals;
+existing promise bundles continue using separate office-term entries.
+
+Omitting `office_term` or setting it to null keeps person-only submissions
+valid, including independent public figures or unknown affiliations. Absence
+does not assert that the person has no employer. No synthetic institution or
+new public-figure classification is created.
+
+Creation, editing, submitting, requesting changes, and resubmitting use the
+existing private, versioned contribution lifecycle. PATCH replaces a supplied
+`office_term` object in full; omitting that key preserves the draft's existing
+role, while explicit null clears it from the proposed revision. Neither the
+person nor the proposed role becomes public before approval.
+
+On approval, `directory_resolutions.entry` optionally selects the existing
+person (null explicitly creates one). With a proposed role,
+`directory_resolutions.office_term` optionally selects a term belonging to
+that exact resolved person and institution (null explicitly creates one).
+`directory_names.entry` retains the existing multilingual name approval rules;
+`directory_names.office_term` is not accepted. The approval receipt's
+`resolved_directory` contains `entry` and, when present, `office_term` UUIDs.
+Person, role, name updates, decision, and resolution map are committed in one
+transaction or rolled back together.
+
+Reapproving unchanged references reuses the prior resolutions. A changed role
+or a different resolved person requires an explicit office-term resolution;
+changing only the role does not force a new person. Existing directory names
+and terms are never silently renamed or rewritten by linking. Adding a new
+role preserves previous roles. Clearing the role from a later proposal does
+not delete an already published historical role; this is not a takedown API.
+Public profiles expose approved roles through their existing paginated lists.
+
 Drafts advance from `draft` to `pending_review` via submit. Timeline
 updates and staged editorial proposals enter `pending_review` directly.
 Only the exact submitted version can become `approved`, `rejected`,

@@ -91,15 +91,48 @@ final class PromiseDirectoryPublisher
      */
     public function publishStandalone(PromiseReviewDecision $review, array $payload, array $choices, ?PromiseReviewDecision $previous, array $names): void
     {
-        $this->checkChoiceKeys($choices, ['entry']);
+        $hasRole = $payload['type'] === 'official' && isset($payload['office_term']);
+        $this->checkChoiceKeys($choices, $hasRole ? ['entry', 'office_term'] : ['entry']);
         $oldMap = $previous?->directoryMap?->getAttribute('resolved_uuids') ?? [];
-        $choice = $this->choice('entry', $payload, $choices, $oldMap['entry'] ?? null, $previous?->revision?->getAttribute('payload'));
+        $prior = $previous?->revision?->getAttribute('payload');
+        // An affiliation edit is not a rename or a different person. Resolve the
+        // person independently, then resolve the role with that exact person.
+        $entry = $this->withoutOfficeTerm($payload);
+        $choice = $this->choice('entry', $entry, $choices, $oldMap['entry'] ?? null, $prior === null ? null : $this->withoutOfficeTerm($prior));
         if ($choice !== null && isset($names['entry']) && ! isset($choices['entry'])) {
             $this->invalid('directory_resolutions.entry', 'Confirm the existing entry before editing its translations.');
         }
         $this->checkNameKeys($names, $payload['type'] === 'office_term' ? [] : ['entry' => $payload]);
-        $record = $this->materialize($review, $payload, [], $choice, 'entry', $names['entry'] ?? []);
-        $this->saveMap($review, ['entry' => $record]);
+        $record = $this->materialize($review, $entry, [], $choice, 'entry', $names['entry'] ?? []);
+        $resolved = ['entry' => $record];
+        if ($hasRole) {
+            $role = $this->institutionalRole($payload['office_term'], $record->getAttribute('uuid'));
+            $oldRole = isset($prior['office_term'], $oldMap['entry'])
+                ? $this->institutionalRole($prior['office_term'], $oldMap['entry']) : null;
+            $roleChoice = $this->choice('office_term', $role, $choices, $oldMap['office_term'] ?? null, $oldRole);
+            $resolved['office_term'] = $this->materialize($review, $role, [], $roleChoice, 'office_term', []);
+        }
+        $this->saveMap($review, $resolved);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function withoutOfficeTerm(array $payload): array
+    {
+        unset($payload['office_term']);
+
+        return $payload;
+    }
+
+    /**
+     * @param array<string, mixed> $role
+     * @return array<string, mixed>
+     */
+    private function institutionalRole(array $role, string $officialUuid): array
+    {
+        return ['type' => 'office_term', ...$role, 'official_id' => $officialUuid];
     }
 
     /**
