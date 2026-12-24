@@ -7,6 +7,16 @@ All routes are guest-readable, use the normal API JSON envelope, and return
 only approved public records. Public IDs are UUIDs. Successful responses
 are not cached, so takedowns apply to subsequent requests.
 
+Public reads retain Laravel's shared 60-per-minute throttle, request keys and
+configured limiter cache store. `ThrottlePromisePublicReads` adds bounded
+recovery only when that store is database-backed: a failed cache operation
+identified by Laravel as a deadlock/serialization conflict is retried up to
+three attempts with small jitter. Controllers and cache repository event
+listeners are never replayed. Quotas are not cleared, non-concurrency errors
+propagate immediately, and persistent failures remain failures rather than
+bypassing the throttle. This does not change the application cache driver,
+rate-limit settings, other route limiters, or Didit configuration.
+
 | GET route | Data |
 | --- | --- |
 | `/promises` | Published promises, original-language excerpts, recorded deadlines, assessment status, responsibilities and approved update counts |

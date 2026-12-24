@@ -27,6 +27,7 @@ use App\Http\Middleware\RequirePromiseContributor;
 use App\Http\Controllers\AccountDeletionController;
 use App\Http\Controllers\IdentitySandboxController;
 use App\Http\Controllers\PromiseTakedownController;
+use App\Http\Middleware\ThrottlePromisePublicReads;
 use App\Http\Controllers\DonationSettingsController;
 use App\Http\Middleware\RequireCommunityVerification;
 use App\Http\Controllers\SuspiciousActivityController;
@@ -429,7 +430,7 @@ Route::name('promise-tracker.')
 
 Route::prefix('promises')->name('promise-tracker.public.')
     ->controller(PromisePublicController::class)
-    ->middleware('throttle:60,1,promise_public_reads')
+    ->middleware(ThrottlePromisePublicReads::class.':60,1,promise_public_reads')
     ->group(function (): void {
         Route::get('/', 'index')->name('index');
         Route::get('/calendar', 'calendar')->name('calendar');
