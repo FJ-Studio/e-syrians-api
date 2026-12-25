@@ -14,6 +14,7 @@ use App\Enums\Promises\ContributionStatus;
 use App\Models\Promises\PromiseContribution;
 use Illuminate\Validation\ValidationException;
 use App\Contracts\PromiseEditorialServiceContract;
+use App\Services\Promises\PromisePublicProjection;
 use App\Http\Resources\PromiseContributionResource;
 use App\Contracts\PromiseContributionServiceContract;
 use App\Http\Requests\Promises\StageAssessmentRequest;
@@ -199,7 +200,12 @@ final class PromiseContributionController extends Controller
 
     private function detail(PromiseContribution $item, int $status = 200): JsonResponse
     {
-        return ApiService::success(new PromiseContributionResource($item), status: $status);
+        $locales = PromisePublicProjection::locales();
+        $locale = request()->getPreferredLanguage($locales) ?? $locales[0];
+
+        return ApiService::success(new PromiseContributionResource($item), status: $status)
+            ->header('Vary', 'Accept-Language')
+            ->header('Content-Language', $locale);
     }
 
     private function actor(Request $request): User

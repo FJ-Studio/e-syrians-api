@@ -171,6 +171,28 @@ Private detail adds `payload`, editor, and any review on that exact
 revision (`outcome`, `reason`, `decided_at`). Review reasons are visible
 only on authorized private contribution detail, not public history.
 
+Promise contribution detail and write receipts also include read-only
+`responsibility_labels`, outside `payload`. Each item carries the exact
+saved `reference` object and a `label` (or null when unavailable):
+
+```json
+{
+  "reference": { "office_term_id": "11111111-1111-4111-8111-111111111111" },
+  "label": "Salma Example · Library director · Public library service"
+}
+```
+
+Names use the request's supported `Accept-Language` (ar/en/ku), falling
+back to the directory record's source name when a translation is missing.
+Role titles retain their recorded language. Detail responses set
+`Content-Language` and `Vary: Accept-Language`; they remain private/no-store.
+Only human-approved records are resolved; an office term also requires
+its person and institution to remain approved. Missing, unapproved or
+unpublished proposal references have a null label. Lists omit this metadata.
+Match labels by their reference, not list position. Do not echo labels
+into create/edit/submit requests: they are not accepted write fields and
+never change the saved references, draft content or revision number.
+
 To submit a promise, provide `original_language`, `original_title`,
 `original_text`, a `deadline` (explicit `none` is valid), at least one
 `sources` entry and at least one `responsibles` entry. `statement_on`,

@@ -8,6 +8,8 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use App\Enums\Promises\ContributionKind;
 use Illuminate\Http\Resources\Json\JsonResource;
+use App\Services\Promises\PromisePublicProjection;
+use App\Services\Promises\PromiseResponsibilityLabels;
 
 /** @mixin \App\Models\Promises\PromiseContribution */
 final class PromiseContributionResource extends JsonResource
@@ -26,6 +28,8 @@ final class PromiseContributionResource extends JsonResource
         $payload = $this->detail ? ($revision?->getAttribute('payload') ?? []) : [];
         $kind = $this->resource->getAttribute('kind');
         $state = $this->resource->getAttribute('status');
+        $locales = PromisePublicProjection::locales();
+        $locale = $request->getPreferredLanguage($locales) ?? $locales[0];
 
         return [
             'id' => $this->uuid,
@@ -39,6 +43,9 @@ final class PromiseContributionResource extends JsonResource
             'updated_at' => $revision?->getAttribute('updated_at')?->toISOString(),
             ...($this->detail ? [
                 'payload' => (object) $payload,
+                ...($kind === ContributionKind::Promise ? [
+                    'responsibility_labels' => PromiseResponsibilityLabels::resolve($payload['responsibles'] ?? [], $locale),
+                ] : []),
                 'editor' => $this->actor($revision?->editor),
                 'review' => $decision === null ? null : [
                     'outcome' => $decision->getAttribute('outcome')->value,
