@@ -6,6 +6,8 @@ namespace App\Providers;
 
 use App\Models\Poll;
 use App\Models\User;
+use App\Services\ApiService;
+use Illuminate\Http\Request;
 use App\Services\AuthService;
 use App\Services\PollService;
 use App\Models\FeatureRequest;
@@ -18,6 +20,7 @@ use App\Services\AudienceService;
 use App\Services\ExpoPushService;
 use App\Services\PasswordService;
 use App\Services\UserPollService;
+use Illuminate\Http\JsonResponse;
 use App\Services\FileUploadService;
 use Illuminate\Support\Facades\URL;
 use App\Services\FeatureFlagService;
@@ -29,17 +32,21 @@ use App\Contracts\AuthServiceContract;
 use App\Contracts\PollServiceContract;
 use Illuminate\Support\Facades\Config;
 use App\Contracts\StatsServiceContract;
+use App\Services\DiditWebhookTelemetry;
 use App\Services\FeatureRequestService;
 use Illuminate\Support\ServiceProvider;
 use App\Contracts\DeviceServiceContract;
 use App\Contracts\ReportServiceContract;
 use App\Services\AccountDeletionService;
 use App\Services\IdentitySandboxService;
+use Illuminate\Cache\RateLimiting\Limit;
 use App\Contracts\ProfileServiceContract;
 use App\Contracts\AudienceServiceContract;
 use App\Contracts\ExpoPushServiceContract;
 use App\Contracts\PasswordServiceContract;
 use App\Contracts\UserPollServiceContract;
+use Laravel\Nightwatch\Facades\Nightwatch;
+use Illuminate\Support\Facades\RateLimiter;
 use App\Contracts\FileUploadServiceContract;
 use App\Contracts\VerificationServiceContract;
 use Illuminate\Auth\Notifications\VerifyEmail;
@@ -48,9 +55,14 @@ use App\Contracts\FeatureRequestServiceContract;
 use Illuminate\Auth\Notifications\ResetPassword;
 use App\Contracts\AccountDeletionServiceContract;
 use App\Contracts\IdentitySandboxServiceContract;
+use App\Contracts\PromiseEditorialServiceContract;
+use App\Services\Promises\PromiseEditorialService;
 use SocialiteProviders\Manager\SocialiteWasCalled;
+use App\Contracts\PromiseContributionServiceContract;
 use App\Services\NotificationDeliverySettingsService;
+use App\Services\Promises\PromiseContributionService;
 use SocialiteProviders\Apple\Provider as AppleProvider;
+use Laravel\Nightwatch\Records\Request as NightwatchRequest;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -71,6 +83,8 @@ class AppServiceProvider extends ServiceProvider
         PasswordServiceContract::class => PasswordService::class,
         PollServiceContract::class => PollService::class,
         ProfileServiceContract::class => ProfileService::class,
+        PromiseContributionServiceContract::class => PromiseContributionService::class,
+        PromiseEditorialServiceContract::class => PromiseEditorialService::class,
         ReportServiceContract::class => ReportService::class,
         StatsServiceContract::class => StatsService::class,
         UserPollServiceContract::class => UserPollService::class,
@@ -90,6 +104,25 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Nightwatch::redactRequests([DiditWebhookTelemetry::class, 'redact']);
+        Nightwatch::redactRequests(static function (NightwatchRequest $record): void {
+            if (str_starts_with($record->routeName, 'promise-tracker.')) {
+                // Unpublished submissions and review drafts are not telemetry.
+                $record->payload->replace([]);
+                $record->files->replace([]);
+                $record->headers->replace([]);
+                $record->url = explode('?', $record->url, 2)[0];
+            }
+        });
+        RateLimiter::for('didit-webhooks', static function (Request $request): Limit {
+            return Limit::perMinute(max(1, (int) config('identity-verification.didit.webhook_rate_limit', 1200)))
+                ->by('didit-webhooks:'.$request->ip())
+                // Didit does not retry 429 deliveries. Keep overload retryable
+                // and preserve Laravel's Retry-After/rate-limit headers.
+                ->response(static fn (Request $request, array $headers): JsonResponse =>
+                    ApiService::error(503, 'didit_webhook_overloaded')->withHeaders($headers));
+        });
+
         foreach ([User::class, Poll::class, FeatureRequest::class, UserVerification::class] as $model) {
             $model::observe(PlatformNotificationObserver::class);
         }
@@ -148,7 +181,7 @@ class AppServiceProvider extends ServiceProvider
             if (! $poll) {
                 abort(404);
             }
-            if ($poll->is_private && $poll->created_by !== auth('sanctum')->id()) {
+            if ($poll->is_private && (auth('sanctum')->id() === null || $poll->created_by !== auth('sanctum')->id())) {
                 abort(404);
             }
             return $poll;

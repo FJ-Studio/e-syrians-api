@@ -30,10 +30,11 @@ interface PollServiceContract
     public function createPoll(array $data, int $userId): Poll;
 
     /**
-     * Update an existing poll. The caller MUST have already gated
-     * on ownership + the zero-votes rule; this method assumes both.
+     * Update an existing poll for an explicit actor. Rechecks actor
+     * availability, ownership and the edit window under transaction locks;
+     * earlier request authorization is not sufficient for an in-flight edit.
      */
-    public function updatePoll(Poll $poll, array $data): Poll;
+    public function updatePoll(Poll $poll, array $data, int $userId): Poll;
 
     /**
      * Toggle a poll's active/deleted status

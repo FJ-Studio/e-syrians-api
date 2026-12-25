@@ -181,16 +181,21 @@ class IdentitySandboxService implements IdentitySandboxServiceContract
             }
 
             $status = $this->didit->decision($entry->provider_session_id, $entry->attempt_uuid);
-            $entry->status = $this->mode() === 'live' && $status === 'available' ? 'expired' : $status;
-            if ($entry->status === 'available') {
-                $entry->attempt_uuid = null;
-                $entry->provider_session_id = null;
-            }
-            if (! in_array($status, ['pending', 'in_review'], true)) {
-                $entry->provider_url = null;
-            }
-            $entry->save();
+            $this->applyDecision($entry, $status);
         });
+    }
+
+    protected function applyDecision(IdentitySandboxCredit $entry, string $status): void
+    {
+        $entry->status = $this->mode() === 'live' && $status === 'available' ? 'expired' : $status;
+        if ($entry->status === 'available') {
+            $entry->attempt_uuid = null;
+            $entry->provider_session_id = null;
+        }
+        if (! in_array($status, ['pending', 'in_review'], true)) {
+            $entry->provider_url = null;
+        }
+        $entry->save();
     }
 
     public function allowed(User $user): bool

@@ -31,6 +31,19 @@ class IdentityStoreCheckout
         return ['ios' => $this->saleProduct('ios', $wallet instanceof AppStoreSandboxService), 'android' => $this->saleProduct('android')];
     }
 
+    /** Safe availability reasons for the current wallet, never credential details. */
+    public function availability(IdentitySandboxServiceContract $wallet, array $products): array
+    {
+        $result = [];
+        foreach (['ios', 'android'] as $platform) {
+            $flag = $platform === 'ios' && $wallet instanceof AppStoreSandboxService ? 'sandbox_enabled' : 'enabled';
+            $result[$platform] = $products[$platform] !== null ? 'available'
+                : (config("identity-verification.store.{$platform}.{$flag}") !== true ? 'sales_paused' : 'unavailable');
+        }
+
+        return $result;
+    }
+
     /** @return array{ios: ?string, android: ?string} */
     public function recoveryProducts(IdentitySandboxServiceContract $wallet): array
     {
@@ -203,9 +216,16 @@ class IdentityStoreCheckout
                 $credit = $current->environment === 'production' ? $current->credit_id : $current->sandbox_credit_id;
                 $model = $current->environment === 'production' ? IdentityVerificationCredit::class : IdentitySandboxCredit::class;
                 if ($credit !== null) {
-                    $model::query()->whereKey($credit)
+                    $lifecycle = resolve(IdentityVerificationBindingLifecycle::class);
+                    if ($current->environment === 'production') {
+                        $lifecycle->lockCreditAccount((int) $credit);
+                    }
+                    $changed = $model::query()->whereKey($credit)
                         ->whereIn('status', ['available', 'creating', 'pending', 'in_review'])
                         ->update(['status' => 'revoked', 'provider_url' => null]);
+                    if ($changed > 0 && $current->environment === 'production') {
+                        $lifecycle->creditChanged((int) $credit);
+                    }
                 }
             }, 3);
 

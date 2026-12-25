@@ -16,16 +16,22 @@ use App\Http\Controllers\UserPollController;
 use App\Http\Controllers\TwoFactorController;
 use App\Http\Controllers\UserBlockController;
 use App\Http\Controllers\AnnouncementController;
+use App\Http\Controllers\DiditWebhookController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\RecoveryCodeController;
 use App\Http\Controllers\VerificationController;
+use App\Http\Controllers\PromisePublicController;
 use App\Http\Controllers\SecurityEventController;
 use App\Http\Controllers\FeatureRequestController;
+use App\Http\Middleware\RequirePromiseContributor;
 use App\Http\Controllers\AccountDeletionController;
 use App\Http\Controllers\IdentitySandboxController;
+use App\Http\Controllers\PromiseTakedownController;
+use App\Http\Middleware\ThrottlePromisePublicReads;
 use App\Http\Controllers\DonationSettingsController;
 use App\Http\Middleware\RequireCommunityVerification;
 use App\Http\Controllers\SuspiciousActivityController;
+use App\Http\Controllers\PromiseContributionController;
 use App\Http\Controllers\IdentityVerificationController;
 use App\Http\Middleware\EnsureAccountNotPendingDeletion;
 use App\Http\Controllers\NotificationPreferenceController;
@@ -42,6 +48,10 @@ Route::get('/ping', function () {
 
 Route::post('/webhooks/stripe/identity-verification', [IdentityVerificationController::class, 'stripeWebhook'])
     ->name('webhooks.stripe.identity-verification');
+
+Route::post('/webhooks/didit/identity-verification', DiditWebhookController::class)
+    ->middleware('throttle:didit-webhooks')
+    ->name('webhooks.didit.identity-verification');
 
 Route::get('/donations/settings', DonationSettingsController::class)
     ->middleware('throttle:60,1,donation_settings')
@@ -372,6 +382,67 @@ Route::prefix('feature-requests')->group(function (): void {
     Route::get('/{featureRequest}', [FeatureRequestController::class, 'show'])
         ->whereNumber('featureRequest');
 });
+
+/*
+|--------------------------------------------------------------------------
+| Promise Tracker — private contributions and editorial publication
+|--------------------------------------------------------------------------
+*/
+Route::name('promise-tracker.')
+    ->controller(PromiseContributionController::class)
+    ->middleware(['auth:sanctum', EnsureAccountNotPendingDeletion::class, 'cache.headers:private;no_store'])
+    ->group(function (): void {
+        Route::middleware('throttle:60,1,promise_contribution_reads')->group(function (): void {
+            Route::get('/users/promise-contributions', 'mine')->name('mine');
+            Route::get('/promise-contributions/{uuid}', 'show')->whereUuid('uuid')->name('show');
+        });
+
+        Route::middleware([RequirePromiseContributor::class, 'throttle:20,1,promise_contribution_writes', 'recaptcha'])->group(function (): void {
+            Route::post('/promise-submissions', 'store')->name('store');
+            Route::post('/promise-directory-submissions', 'storeDirectoryProposal')->name('directory.store');
+            Route::patch('/promise-contributions/{uuid}', 'edit')->whereUuid('uuid')->name('edit');
+            Route::post('/promise-contributions/{uuid}/submit', 'submit')->whereUuid('uuid')->name('submit');
+            Route::post('/promises/{uuid}/updates', 'storeTimelineUpdate')->whereUuid('uuid')->name('timeline.store');
+        });
+
+        Route::prefix('editorial')->name('editorial.')->middleware('role:admin')->group(function (): void {
+            Route::middleware('throttle:60,1,promise_editorial_reads')->group(function (): void {
+                Route::get('/promise-contributions', 'queue')->name('queue');
+                Route::get('/promise-contributions/{uuid}', 'showForReview')->whereUuid('uuid')->name('show');
+                Route::get('/promises/{uuid}', 'showWorkingPromise')->whereUuid('uuid')->name('working.show');
+            });
+            Route::middleware(['throttle:20,1,promise_editorial_writes', 'recaptcha'])->group(function (): void {
+                Route::post('/promises', 'store')->name('working.store');
+                Route::patch('/promises/{uuid}', 'editWorkingPromise')->whereUuid('uuid')->name('working.edit');
+                Route::post('/promise-contributions/{uuid}/{decision}', 'decide')->whereUuid('uuid')
+                    ->whereIn('decision', ['approve', 'reject', 'request-changes'])->name('decide');
+                Route::post('/promises/{uuid}/unpublish', [PromiseTakedownController::class, 'promise'])
+                    ->whereUuid('uuid')->name('promise.unpublish');
+                Route::post('/promises/{uuid}/deadline-revisions', 'stageDeadlineRevision')
+                    ->whereUuid('uuid')->name('promise.deadline-revisions.store');
+                Route::post('/promises/{uuid}/assessments', 'stageAssessment')
+                    ->whereUuid('uuid')->name('promise.assessments.store');
+                Route::post('/promise-updates/{uuid}/unpublish', [PromiseTakedownController::class, 'timelineUpdate'])
+                    ->whereUuid('uuid')->name('update.unpublish');
+            });
+        });
+    });
+
+Route::prefix('promises')->name('promise-tracker.public.')
+    ->controller(PromisePublicController::class)
+    ->middleware(ThrottlePromisePublicReads::class.':60,1,promise_public_reads')
+    ->group(function (): void {
+        Route::get('/', 'index')->name('index');
+        Route::get('/calendar', 'calendar')->name('calendar');
+        Route::get('/options', 'options')->name('options');
+        Route::get('/officials', 'officials')->name('officials.index');
+        Route::get('/officials/{uuid}', 'official')->whereUuid('uuid')->name('officials.show');
+        Route::get('/institutions', 'institutions')->name('institutions.index');
+        Route::get('/institutions/{uuid}', 'institution')->whereUuid('uuid')->name('institutions.show');
+        Route::get('/{uuid}', 'show')->whereUuid('uuid')->name('show');
+        Route::get('/{uuid}/updates', 'updates')->whereUuid('uuid')->name('updates');
+        Route::get('/{uuid}/history', 'history')->whereUuid('uuid')->name('history');
+    });
 
 /*
 |--------------------------------------------------------------------------

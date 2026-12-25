@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Jobs;
 
+use App\Models\User;
 use Illuminate\Support\Str;
 use Laravel\Pennant\Feature;
 use Illuminate\Bus\Queueable;
@@ -37,6 +38,13 @@ class LogPollVoteToBigQuery implements ShouldQueue
     {
         Feature::flushCache();
         if (! $bigQuery->isEnabled()) {
+            return;
+        }
+
+        // A delayed job must not recreate an erased actor's engagement data.
+        // Historical exports have their own retention/erasure policy.
+        $user = User::find($this->userId);
+        if ($user === null || $user->hasPendingDeletion()) {
             return;
         }
 

@@ -1,5 +1,6 @@
 grumphp:
-    process_timeout: 120
+    # The full API and Promises suite can exceed two minutes locally.
+    process_timeout: 300
     extensions:
         - YieldStudio\GrumPHPLaravelPint\ExtensionLoader
     tasks:

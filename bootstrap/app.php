@@ -5,6 +5,7 @@ use Illuminate\Http\Request;
 use App\Http\Middleware\Recaptcha;
 use App\Http\Middleware\InternalApi;
 use Illuminate\Foundation\Application;
+use App\Exceptions\DiditDecisionDeferred;
 use App\Http\Middleware\SetAppLocalization;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Validation\ValidationException;
@@ -75,6 +76,12 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
             return ApiService::error(404, $e->getMessage());
+        });
+        $exceptions->render(function (DiditDecisionDeferred $e, Request $request) {
+            if (! $request->expectsJson()) {
+                return null;
+            }
+            return ApiService::error($e->getStatusCode(), $e->getMessage())->withHeaders($e->getHeaders());
         });
         $exceptions->render(function (HttpException $e, Request $request) {
             if (! $request->expectsJson()) {

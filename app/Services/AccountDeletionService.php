@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use Throwable;
 use App\Models\Poll;
 use App\Models\User;
+use RuntimeException;
+use App\Models\Audience;
+use App\Models\PollOption;
 use App\Models\FeatureRequest;
 use App\Models\UserVerification;
 use App\Models\FeatureRequestVote;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
+use App\Enums\AudienceEntryTypeEnum;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Cache;
 use App\Contracts\FileUploadServiceContract;
 use App\Exceptions\AccountDeletionException;
 use App\Contracts\AccountDeletionServiceContract;
@@ -32,8 +36,9 @@ use App\Contracts\AccountDeletionServiceContract;
  *
  *  3) hardDeleteAccount() — invoked by the daily scheduled job
  *     once the scheduled_for timestamp has passed. Cascades
- *     cleanup of the user's rows (polls, votes, reactions,
+ *     cleanup of the user's personal rows (votes, reactions,
  *     verifications, audiences, notifications, devices, avatar)
+ *     while retaining polls with unlinked authorship,
  *     and forceDeletes the User row (which finally cascades any
  *     lingering Sanctum tokens via HasApiTokens).
  */
@@ -137,20 +142,84 @@ final class AccountDeletionService implements AccountDeletionServiceContract
     }
 
     /**
-     * Cascade-clean everything the user owns and then hard-delete
-     * the user row itself. Some FKs already have `cascadeOnDelete`
+     * Retain public poll content, erase personal account data, then
+     * hard-delete the user row. Some FKs have `cascadeOnDelete`
      * (devices, audiences, feature_request_votes) so they'd
      * disappear automatically on forceDelete — but we clear them
-     * explicitly here anyway. Two reasons:
-     *
-     *   1) The relationship models emit their own `deleting`
-     *      hooks (Audience → audits, Poll → media cleanup) that
-     *      DB-level cascades bypass.
-     *   2) Explicit cleanup lets the caller wrap the whole thing
-     *      in one transaction and log which step failed if a row
-     *      is malformed.
+     * explicitly here so the account cleanup is auditable at one
+     * boundary. All local writes roll back together on failure.
+     * External provider erasure must be retry-safe independently.
      */
     public function hardDeleteAccount(User $user): void
+    {
+        DB::transaction(function () use ($user): void {
+            $current = User::withTrashed()->lockForUpdate()->find($user->id);
+            if ($current === null) {
+                return;
+            }
+            $pollIds = $this->prepareRetainedPolls($current);
+            $this->eraseAccount($current);
+            $this->forgetPollCaches($pollIds);
+            DB::afterCommit(fn () => $this->forgetPollCaches($pollIds));
+        });
+    }
+
+    /**
+     * Serialize with poll voting/finalization before any provider erasure.
+     * Deletion never creates snapshots; an incomplete expired result retries
+     * only after the independent poll lifecycle has finalized it.
+     *
+     * @return list<int>
+     */
+    private function prepareRetainedPolls(User $user): array
+    {
+        $audiences = Audience::withTrashed()->where('user_id', $user->id)->select('id');
+        $polls = Poll::withTrashed()->withoutGlobalScope('public_polls')
+            ->where(function ($query) use ($user, $audiences): void {
+                $query->where('created_by', $user->id)
+                    ->orWhereHas('votes', fn ($votes) => $votes->where('user_id', $user->id))
+                    ->orWhereHas('reactions', fn ($reactions) => $reactions->where('user_id', $user->id))
+                    ->orWhereIn('id', PollOption::withTrashed()->where('created_by', $user->id)->select('poll_id'))
+                    ->orWhereIn('audience_id', $audiences);
+            })->orderBy('id')->lockForUpdate()->get();
+
+        foreach ($polls as $poll) {
+            if ($poll->end_date->lte(now()) && $poll->votes()->where('user_id', $user->id)->exists()
+                && ! $poll->resultSnapshot()->exists()) {
+                throw new AccountDeletionException('poll_result_finalization_pending', 409);
+            }
+            if ($poll->audience_id !== null) {
+                $audience = Audience::withTrashed()->whereKey($poll->audience_id)->where('user_id', $user->id)->first();
+                if ($audience !== null) {
+                    $membership = [];
+                    foreach (AudienceEntryTypeEnum::cases() as $type) {
+                        $membership[$type->value] = $audience->trashed() ? [] : DB::table('audience_entries')
+                            ->where('audience_id', $audience->id)->where('identifier_type', $type->value)
+                            ->pluck('identifier_hashed')->all();
+                    }
+                    $poll->forceFill(['retained_audience' => $membership, 'audience_id' => null])->save();
+                }
+            }
+            if ($poll->created_by === $user->id) {
+                $poll->forceFill(['created_by' => null])->save();
+            }
+        }
+        PollOption::withTrashed()->where('created_by', $user->id)->update(['created_by' => null]);
+
+        return $polls->modelKeys();
+    }
+
+    /** @param list<int> $pollIds */
+    private function forgetPollCaches(array $pollIds): void
+    {
+        foreach ($pollIds as $pollId) {
+            Cache::forget("poll_{$pollId}_ups_count");
+            Cache::forget("poll_{$pollId}_downs_count");
+            Cache::forget("poll:v2:{$pollId}:audience");
+        }
+    }
+
+    private function eraseAccount(User $user): void
     {
         // Revoke before deleting any data. A transient Apple/config failure
         // leaves the row + encrypted grant available to the next daily sweep.
@@ -160,23 +229,16 @@ final class AccountDeletionService implements AccountDeletionServiceContract
         // deletion sweep retries failures; disabling the feature is not an exemption.
         resolve(IdentityVerificationService::class)->eraseSessions($user);
 
-        // Remove the S3 avatar before the row disappears; if this
-        // fails we log-and-continue rather than block the delete.
+        // Keep the pointer and account for retry if avatar erasure fails.
         if ($user->avatar) {
-            try {
-                $this->fileUploadService->delete($user->avatar);
-            } catch (Throwable $e) {
-                Log::warning('Failed to delete user avatar during hard delete', [
-                    'user_id' => $user->id,
-                    'avatar' => $user->avatar,
-                    'error' => $e->getMessage(),
-                ]);
+            if (! $this->fileUploadService->delete($user->avatar)) {
+                throw new RuntimeException('Account avatar erasure failed; deletion will be retried.');
             }
         }
 
         // Reactions, votes — hard-delete (personal engagement data,
-        // no cascade on the users FK). Delete BEFORE polls so the
-        // poll_votes / poll_reactions scope tightens naturally.
+        // no cascade on the users FK). Content and finalized
+        // aggregates survive independently.
         // Neither model uses SoftDeletes so plain ->delete() is
         // already a hard delete.
         $user->reactions()->delete();
@@ -191,16 +253,8 @@ final class AccountDeletionService implements AccountDeletionServiceContract
         UserVerification::query()->where('user_id', $user->id)->forceDelete();
         UserVerification::query()->where('verifier_id', $user->id)->forceDelete();
 
-        // Polls created by this user — hard-delete (the user's
-        // authored content and the whole vote/reaction/audience-rule
-        // subtree). Uses SoftDeletes; go through the model query
-        // builder with withTrashed()->forceDelete() so PHPStan/Larastan
-        // resolves the call chain correctly (HasMany::withTrashed()
-        // is fine at runtime but not typed on the relation stub) and
-        // so we sweep already-soft-deleted rows too. Related
-        // poll_options / poll_votes / poll_reactions /
-        // poll_audience_rules cascade on the poll FK.
-        Poll::withTrashed()->where('created_by', $user->id)->forceDelete();
+        // Polls/options were unlinked above, not deleted. Active polls retain
+        // their deadline and other people's votes; final snapshots stay intact.
 
         // Feature requests authored by this user — hard-delete
         // (personal content). FeatureRequest uses SoftDeletes so
@@ -232,10 +286,12 @@ final class AccountDeletionService implements AccountDeletionServiceContract
         // in-flight push write).
         $user->devices()->delete();
 
-        // Audiences — hard-delete (personal saved lists). FK
-        // cascades, but call explicitly so Audience's own
-        // `deleting` hooks (audits, entries) run.
-        $user->audiences()->each(fn ($audience) => $audience->forceDelete());
+        // Include trashed lists. FK cascades remove their entries/audits;
+        // only the minimal retained poll access rules survive above.
+        Audience::withTrashed()->where('user_id', $user->id)->forceDelete();
+
+        DB::table('password_reset_tokens')->where('email', $user->email)->delete();
+        DB::table('sessions')->where('user_id', $user->id)->delete();
 
         // suspicious_activities: RETAINED for moderation history; the FK
         // is `ON DELETE SET NULL` (see the 2026_08_23 migration) so the

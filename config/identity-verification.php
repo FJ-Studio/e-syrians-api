@@ -4,9 +4,33 @@ declare(strict_types=1);
 
 return [
     'enabled' => env('IDENTITY_VERIFICATION_ENABLED', false),
+    'enforcement' => [
+        'enabled' => env('IDENTITY_VERIFICATION_ENFORCEMENT_ENABLED', false),
+    ],
+    'matching' => [
+        'enabled' => env('IDENTITY_VERIFICATION_MATCHING_ENABLED', false),
+    ],
+    'reconciliation' => [
+        'enabled' => env('DIDIT_RECONCILIATION_ENABLED', false),
+        // Dedicated provider counters, pauses and locks. Never inherit the
+        // application's cache/limiter, which may share its account transaction.
+        'cache_store' => 'redis',
+        'batch_size' => 50,
+        'pending_interval' => 300,
+        'approved_interval' => 3600,
+        'decided_interval' => 86400,
+        'lease_seconds' => 300,
+        'inbox_stale_seconds' => 1800,
+        'requests_per_minute' => 120,
+        'max_failures' => 5,
+    ],
     'didit' => [
         'key' => env('DIDIT_LIVE_API_KEY'),
         'workflow' => env('DIDIT_LIVE_WORKFLOW_ID'),
+        'application_id' => env('DIDIT_LIVE_APPLICATION_ID'),
+        'webhooks_enabled' => env('DIDIT_WEBHOOKS_ENABLED', false),
+        'webhook_secret' => env('DIDIT_WEBHOOK_SECRET'),
+        'webhook_rate_limit' => (int) env('DIDIT_WEBHOOK_RATE_LIMIT', 1200),
     ],
     'stripe' => [
         'enabled' => env('IDENTITY_STRIPE_CHECKOUT_ENABLED', false),
