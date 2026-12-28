@@ -42,6 +42,12 @@ totals rather than assuming one page contains every match.
 
 ## Public reads
 
+Public reads share a 60/minute quota. Direct API calls retain normal IP
+limiting. Signed Next.js/Vercel reads can use a per-visitor quota instead
+of sharing the web server's egress IP. This requires a dedicated,
+server-only `PROMISE_READ_PROXY_SECRET` on both sides; it is not an
+authentication bypass. See the [public-read proxy protocol](promise-tracker-public-reads.md#authenticated-web-reader-identity).
+
 | GET route | Primary data |
 | --- | --- |
 | `/promises` | Paginated `promises` cards, `timezone`, `as_of_on`, optional `window` |

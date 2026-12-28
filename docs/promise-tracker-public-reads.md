@@ -7,8 +7,11 @@ All routes are guest-readable, use the normal API JSON envelope, and return
 only approved public records. Public IDs are UUIDs. Successful responses
 are not cached, so takedowns apply to subsequent requests.
 
-Public reads retain Laravel's shared 60-per-minute throttle, request keys and
-configured limiter cache store. `ThrottlePromisePublicReads` adds bounded
+Public reads retain the shared 60-per-minute quota across all public routes
+and the configured limiter cache store. Direct requests keep Laravel's
+normal request keys. Web visitors behind a shared Next.js/Vercel egress
+can instead receive an individually limited, authenticated reader key; see
+the proxy protocol below. `ThrottlePromisePublicReads` adds bounded
 recovery only when that store is database-backed: a failed cache operation
 identified by Laravel as a deadlock/serialization conflict is retried up to
 three attempts with small jitter. Controllers and cache repository event
@@ -16,6 +19,45 @@ listeners are never replayed. Quotas are not cleared, non-concurrency errors
 propagate immediately, and persistent failures remain failures rather than
 bypassing the throttle. This does not change the application cache driver,
 rate-limit settings, other route limiters, or Didit configuration.
+
+## Authenticated web reader identity
+
+Before rollout, configure the same **dedicated, server-only**
+`PROMISE_READ_PROXY_SECRET` in the API and web environment. Generate a new
+random key (for example, `openssl rand -hex 32`); do not reuse API admin,
+JWT, Auth.js or Didit keys. Missing or shorter-than-32-character keys leave
+the ordinary IP limiter in place. This checkpoint does not configure or
+activate the key in any environment.
+
+On Vercel only, web public reads take the single valid IP address supplied
+in `x-vercel-forwarded-for`. They do not trust generic forwarded headers,
+cookies, query parameters, or browser-provided reader IDs. Other hosting
+platforms need their own explicit trusted-proxy integration before this
+path can be used. See [Vercel's request-header documentation](https://vercel.com/docs/headers/request-headers).
+
+The raw address is not forwarded. `X-Promise-Reader` is the lowercase
+HMAC-SHA256 hex digest of `promise-reader-v1\n<lowercase IP>` using that
+key. `X-Promise-Reader-Timestamp` is Unix time in whole seconds.
+`X-Promise-Reader-Signature` authenticates this exact newline-separated
+message, with no final newline:
+
+```text
+promise-read-v1
+GET
+<raw request path and query string>
+<timestamp>
+<reader digest>
+```
+
+The API accepts signatures only for GET requests within 60 seconds of its
+clock, using a constant-time comparison. A valid digest shares one quota
+across routes, locales, signature renewal, and proxy instances, but not
+with other visitors. Repeating a signed request still consumes that same
+quota; it never grants an exemption. Invalid, unsigned, stale or
+request-mismatched headers fall back to the ordinary IP bucket. No global
+proxy trust is enabled, private routes gain no access, and responses do
+not expose the reader identity or signature. Web reads remain `no-store`
+and refuse redirects so signed headers are not forwarded elsewhere.
 
 | GET route | Data |
 | --- | --- |
