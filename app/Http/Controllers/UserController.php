@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use App\Http\Resources\UserResource;
 use Illuminate\Support\Facades\Cache;
+use App\Services\IdentityVerificationStatus;
 
 class UserController extends Controller
 {
@@ -111,6 +112,8 @@ class UserController extends Controller
             ->withExists('approvedIdentityChecks')
             ->oldest('verified_at')
             ->get();
+
+        resolve(IdentityVerificationStatus::class)->preload($users);
 
         return ApiService::success(UserResource::collection($users));
     }

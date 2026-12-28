@@ -6,13 +6,13 @@ namespace App\Services;
 
 use App\Models\User;
 
-/** Isolated StoreKit review wallet; never creates a paid credit or public badge. */
+/** Isolated StoreKit wallet; a verified Apple receipt, not an account allowlist, funds it. */
 class AppStoreSandboxService extends IdentitySandboxService
 {
     public function allowed(User $user): bool
     {
         return config('identity-verification.store.ios.sandbox_enabled') === true
-            && in_array((string) $user->uuid, (array) config('identity-sandbox.test_users'), true)
+            && config('identity-verification.enabled') === true
             && ! $user->trashed() && ! $user->hasPendingDeletion();
     }
 

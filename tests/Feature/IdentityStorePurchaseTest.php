@@ -349,19 +349,21 @@ it('does not accept a Play license-test purchase into production', function (): 
     $this->assertDatabaseCount('identity_verification_credits', 0);
 });
 
-it('lets only approved review accounts use StoreKit sandbox purchases on the production API', function (): void {
+it('lets active accounts complete isolated StoreKit sandbox purchases without a reviewer allowlist', function (): void {
     idvStoreKey('ios');
     [$buyer, $other] = User::factory()->count(2)->create()->all();
     config([
         'identity-verification.store.ios.sandbox_enabled' => true,
         'identity-verification.store.ios.enabled' => false,
-        'identity-sandbox.test_users' => [(string) $buyer->uuid],
+        'identity-sandbox.test_users' => [],
         'identity-sandbox.api_key' => 'review-didit-key',
         'identity-sandbox.workflow_id' => 'review-didit-workflow',
     ]);
     $headers = ['X-Identity-Store-Environment' => 'sandbox'];
     Sanctum::actingAs($other);
-    $this->getJson(STORE_IDV_ROOT, $headers)->assertNotFound();
+    $this->getJson(STORE_IDV_ROOT, $headers)->assertOk()
+        ->assertJsonPath('data.store_products.ios', STORE_IDV_SKU);
+    $this->getJson(STORE_IDV_SANDBOX)->assertNotFound();
     Http::assertNothingSent();
 
     Sanctum::actingAs($buyer);
@@ -400,7 +402,9 @@ it('lets only approved review accounts use StoreKit sandbox purchases on the pro
     $this->postJson(STORE_IDV_ROOT.'/'.$credit->uuid.'/refresh', [], $headers)->assertOk()
         ->assertJsonPath('data.credits.0.status', 'approved')->assertJsonPath('data.account_approved', false);
     $this->getJson(STORE_IDV_ROOT)->assertOk()->assertJsonPath('data.mode', 'live')
-        ->assertJsonCount(0, 'data.credits')->assertJsonPath('data.account_approved', false);
+        ->assertJsonCount(0, 'data.credits')->assertJsonPath('data.account_approved', false)
+        ->assertJsonPath('data.store_products.ios', null)->assertJsonPath('data.store_availability.ios', 'sales_paused');
+    $this->getJson(STORE_IDV_ROOT.'/history', $headers)->assertOk()->assertJsonPath('data.items.0.event', 'purchased');
     $this->assertDatabaseCount('identity_verification_credits', 0)->assertDatabaseCount('identity_sandbox_credits', 1)
         ->assertDatabaseCount('identity_store_purchases', 1)
         ->assertDatabaseHas('identity_store_purchases', ['environment' => 'sandbox', 'credit_id' => null]);
@@ -423,6 +427,30 @@ it('fails closed for disabled review access or a production receipt in the sandb
     $this->assertDatabaseCount('identity_sandbox_credits', 0)->assertDatabaseCount('identity_verification_credits', 0);
     $this->postJson(STORE_IDV_ROOT.'/checkout', [], $headers)->assertNotFound();
 });
+
+it('requires the feature switches and an active account for the StoreKit flow', function (bool $enabled, bool $sandbox, bool $deleting, int $status): void {
+    config([
+        'identity-verification.enabled' => $enabled,
+        'identity-verification.store.ios.sandbox_enabled' => $sandbox,
+        'identity-sandbox.test_users' => [],
+    ]);
+    $user = User::factory()->create($deleting ? [
+        'deletion_requested_at' => now(), 'deletion_scheduled_for' => now()->addDays(15),
+    ] : []);
+    Sanctum::actingAs($user);
+    $response = $this->getJson(STORE_IDV_ROOT, ['X-Identity-Store-Environment' => 'sandbox']);
+    $response->assertStatus($status);
+    if ($status === 200) {
+        $response->assertJsonPath('data.account_approved', false)->assertJsonPath('data.can_claim', false)->assertJsonCount(0, 'data.credits');
+        $this->postJson(STORE_IDV_ROOT.'/claim', [], ['X-Identity-Store-Environment' => 'sandbox'])->assertNotFound();
+    }
+    $this->assertDatabaseCount('identity_sandbox_credits', 0);
+    $this->assertDatabaseCount('identity_verification_credits', 0);
+    Http::assertNothingSent();
+})->with([
+    [false, true, false, 404], [true, false, false, 404],
+    [true, true, true, 403], [true, true, false, 200],
+]);
 
 it('rejects a Play rental or preorder for the same product', function (string $field): void {
     idvStoreKey('android');

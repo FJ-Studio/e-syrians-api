@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'deleted_user' => 'Deleted user',
     // Auth
     'unauthenticated' => 'Unauthenticated',
     'logged_out' => 'Logged out successfully',

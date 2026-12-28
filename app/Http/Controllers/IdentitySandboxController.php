@@ -93,11 +93,16 @@ class IdentitySandboxController extends Controller
     /** @return array<string, mixed> */
     protected function summaryData(User $user): array
     {
+        $wallet = $this->wallet();
+        $checkout = $this->storeCheckout();
+        $products = $checkout->products($wallet);
+
         return [
-            ...$this->wallet()->summary($user),
-            'mode' => $this->wallet()->mode(),
-            'store_products' => $this->storeCheckout()->products($this->wallet()),
-            'store_recovery_products' => $this->storeCheckout()->recoveryProducts($this->wallet()),
+            ...$wallet->summary($user),
+            'mode' => $wallet->mode(),
+            'store_products' => $products,
+            'store_availability' => $checkout->availability($wallet, $products),
+            'store_recovery_products' => $checkout->recoveryProducts($wallet),
         ];
     }
 

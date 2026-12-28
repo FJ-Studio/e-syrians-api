@@ -28,14 +28,17 @@ class UserBlock extends Model
             return $query;
         }
 
-        return $query
-            ->whereNotIn($column, self::query()->select('blocked_id')->where('blocker_id', $viewer))
-            ->whereNotIn($column, self::query()->select('blocker_id')->where('blocked_id', $viewer));
+        return $query->where(function (Builder $visible) use ($column, $viewer): void {
+            $visible->whereNull($column)->orWhere(function (Builder $linked) use ($column, $viewer): void {
+                $linked->whereNotIn($column, self::query()->select('blocked_id')->where('blocker_id', $viewer))
+                    ->whereNotIn($column, self::query()->select('blocker_id')->where('blocked_id', $viewer));
+            });
+        });
     }
 
-    public static function between(?int $viewer, int $other): bool
+    public static function between(?int $viewer, ?int $other): bool
     {
-        return $viewer !== null && $viewer !== $other
+        return $viewer !== null && $other !== null && $viewer !== $other
             && self::query()->whereIn('blocker_id', [$viewer, $other])
                 ->whereIn('blocked_id', [$viewer, $other])
                 ->exists();

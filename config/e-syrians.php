@@ -6,6 +6,11 @@ return [
         'ar' => 'Arabic',
         'ku' => 'Kurdish',
     ],
+    'account_deletion' => [
+        // Explicitly scheduled requests still run. The historical soft-deleted
+        // cohort requires a separately reviewed preview and opt-in.
+        'legacy_sweep_enabled' => env('ACCOUNT_DELETION_LEGACY_SWEEP_ENABLED', false),
+    ],
     'verification' => [
         // The number of registrants required to verify a profile
         'min' => 1,

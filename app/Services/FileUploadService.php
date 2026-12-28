@@ -21,7 +21,8 @@ class FileUploadService implements FileUploadServiceContract
             return Storage::disk($disk)->delete($path);
         }
 
-        return false;
+        // Erasure is idempotent: an already absent object is a success.
+        return true;
     }
 
     public function temporaryUrl(string $path, int $minutes = 60, string $disk = 's3'): string

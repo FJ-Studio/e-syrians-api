@@ -13,50 +13,8 @@ parameters:
 			path: app/Http/Controllers/PollController.php
 
 		-
-			message: '#^Access to an undefined property App\\Http\\Resources\\PollOptionResource\:\:\$created_at\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Resources/PollOptionResource.php
-
-		-
-			message: '#^Access to an undefined property App\\Http\\Resources\\PollOptionResource\:\:\$id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Resources/PollOptionResource.php
-
-		-
-			message: '#^Access to an undefined property App\\Http\\Resources\\PollOptionResource\:\:\$latestVoters\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Resources/PollOptionResource.php
-
-		-
-			message: '#^Access to an undefined property App\\Http\\Resources\\PollOptionResource\:\:\$option_text\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Resources/PollOptionResource.php
-
-		-
 			message: '#^Access to an undefined property App\\Http\\Resources\\PollOptionResource\:\:\$percentage\.$#'
 			identifier: property.notFound
-			count: 1
-			path: app/Http/Resources/PollOptionResource.php
-
-		-
-			message: '#^Access to an undefined property App\\Http\\Resources\\PollOptionResource\:\:\$poll_id\.$#'
-			identifier: property.notFound
-			count: 1
-			path: app/Http/Resources/PollOptionResource.php
-
-		-
-			message: '#^Access to an undefined property App\\Http\\Resources\\PollOptionResource\:\:\$user\.$#'
-			identifier: property.notFound
-			count: 5
-			path: app/Http/Resources/PollOptionResource.php
-
-		-
-			message: '#^Call to an undefined method App\\Http\\Resources\\PollOptionResource\:\:relationLoaded\(\)\.$#'
-			identifier: method.notFound
 			count: 1
 			path: app/Http/Resources/PollOptionResource.php
 
@@ -180,11 +138,6 @@ parameters:
 			count: 1
 			path: app/Http/Resources/PollResource.php
 
-		-
-			message: '#^Access to an undefined property App\\Http\\Resources\\PollResource\:\:\$voters_are_visible\.$#'
-			identifier: property.notFound
-			count: 2
-			path: app/Http/Resources/PollResource.php
 
 		-
 			message: '#^Access to an undefined property App\\Http\\Resources\\PollResource\:\:\$votes\.$#'
@@ -631,12 +584,6 @@ parameters:
 			path: app/Listeners/UpdateStatistics.php
 
 		-
-			message: '#^Relation ''user'' is not found in App\\Models\\PollVote model\.$#'
-			identifier: larastan.relationExistence
-			count: 1
-			path: app/Models/PollOption.php
-
-		-
 			message: '#^Called ''env'' outside of the config directory which returns null when the config is cached, use ''config''\.$#'
 			identifier: larastan.noEnvCallsOutsideOfConfig
 			count: 2
@@ -647,12 +594,6 @@ parameters:
 			identifier: method.notFound
 			count: 1
 			path: app/Services/AuthService.php
-
-		-
-			message: '#^Relation ''user'' is not found in App\\Models\\PollVote model\.$#'
-			identifier: larastan.relationExistence
-			count: 1
-			path: app/Services/PollService.php
 
 		-
 			message: '#^Access to an undefined property App\\Models\\User\:\:\$count\.$#'

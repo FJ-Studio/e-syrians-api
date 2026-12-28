@@ -13,13 +13,18 @@ use Database\Factories\UserFactory;
 use App\Enums\ProfileChangeTypeEnum;
 use Illuminate\Support\Facades\Date;
 use Spatie\Permission\Traits\HasRoles;
+use App\Services\AccountDeletionService;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Database\Eloquent\Builder;
 use App\Contracts\AudienceServiceContract;
 use Filament\Models\Contracts\FilamentUser;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use App\Services\IdentityVerificationMatching;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use App\Services\IdentityVerificationBindingLifecycle;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 
@@ -50,6 +55,29 @@ class User extends Authenticatable implements MustVerifyEmail, FilamentUser
     use Notifiable;
     use SoftDeletes;
     public const DEFAULT_DISPLAY_NAME = 'User';
+
+    /**
+     * Explicit deadlines take precedence. Legacy soft-deleted rows without
+     * one use the same grace period, measured from their soft-deletion date.
+     *
+     * @param Builder<User> $query
+     * @return Builder<User>
+     */
+    protected function scopeDueForPermanentDeletion(Builder $query, bool $includeLegacyForPreview = false): Builder
+    {
+        $now = now();
+        $includeLegacy = $includeLegacyForPreview || config('e-syrians.account_deletion.legacy_sweep_enabled') === true;
+
+        return $query->withTrashed()->where(function (Builder $query) use ($now, $includeLegacy): void {
+            $query->where('deletion_scheduled_for', '<=', $now);
+            if ($includeLegacy) {
+                $query->orWhere(function (Builder $query) use ($now): void {
+                    $query->whereNull('deletion_scheduled_for')
+                        ->where('deleted_at', '<=', $now->copy()->subDays(AccountDeletionService::GRACE_DAYS));
+                });
+            }
+        });
+    }
 
     // Older social accounts stored the login email in the name column. Mask
     // it on read so every profile, poll and verification serializer is safe,
@@ -82,6 +110,28 @@ class User extends Authenticatable implements MustVerifyEmail, FilamentUser
                 'email' => 'email_hashed',
                 'phone' => 'phone_hashed',
             ], true);
+        });
+        static::updated(function (self $user): void {
+            if (IdentityVerificationMatching::enabled() && $user->wasChanged(['name', 'surname', 'birth_date'])) {
+                $matching = resolve(IdentityVerificationMatching::class);
+                // The user write precedes binding locks, as it does in decision
+                // sync. Invalidate before a potentially failing re-comparison.
+                $matching->invalidateProfile((int) $user->id);
+                $matching->profileChanged((int) $user->id);
+            }
+            if (IdentityVerificationMatching::enabled() && $user->wasChanged(['deletion_requested_at', 'deletion_scheduled_for'])) {
+                resolve(IdentityVerificationBindingLifecycle::class)->refreshAccount((int) $user->id, 'account_change');
+            }
+        });
+        static::deleted(function (self $user): void {
+            if (IdentityVerificationMatching::enabled() && ! $user->isForceDeleting()) {
+                resolve(IdentityVerificationBindingLifecycle::class)->refreshAccount((int) $user->id, 'account_change');
+            }
+        });
+        static::restored(function (self $user): void {
+            if (IdentityVerificationMatching::enabled()) {
+                resolve(IdentityVerificationBindingLifecycle::class)->refreshAccount((int) $user->id, 'account_change');
+            }
         });
     }
 
@@ -189,6 +239,7 @@ class User extends Authenticatable implements MustVerifyEmail, FilamentUser
         'remember_token',
         'two_factor_secret',
         'recovery_codes',
+        'identity_verification_eligibility_exists',
     ];
 
     /**
@@ -422,6 +473,18 @@ class User extends Authenticatable implements MustVerifyEmail, FilamentUser
             ->whereNotNull('provider_session_id');
     }
 
+    /** @return HasMany<IdentityVerificationAttempt, $this> */
+    public function identityVerificationAttempts(): HasMany
+    {
+        return $this->hasMany(IdentityVerificationAttempt::class);
+    }
+
+    /** @return HasOne<IdentityVerificationBinding, $this> */
+    public function identityVerificationBinding(): HasOne
+    {
+        return $this->hasOne(IdentityVerificationBinding::class);
+    }
+
     /**
      * The fields that count toward "profile completeness". Mirrors the
      * web BFF's calculation in `e-syrians-app/src/app/api/account/overview/route.ts`
@@ -542,6 +605,10 @@ class User extends Authenticatable implements MustVerifyEmail, FilamentUser
 
     public function isInAudience(Poll $poll): array
     {
+        if ($poll->retained_audience !== null) {
+            return $poll->matchesRetainedAudience($this) ? [true, []] : [false, ['not_in_allowed_voters']];
+        }
+
         // Reusable audience list — short-circuits every demographic
         // rule. When a poll references a saved Audience the whole
         // gate becomes "is the caller's email or national_id in the

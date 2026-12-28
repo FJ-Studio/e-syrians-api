@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use Exception;
 use Throwable;
 use App\Models\Poll;
+use App\Models\PollVote;
 use App\Models\UserBlock;
 use App\Services\ApiService;
 use Illuminate\Http\Request;
@@ -84,6 +85,8 @@ class PollController extends Controller
             );
 
             return ApiService::success(new PollResource($poll));
+        } catch (PollVotingException $e) {
+            return ApiService::error($e->getCode(), [$e->getMessage()]);
         } catch (Throwable $e) {
             Log::error('Poll creation failed', [
                 'error' => $e->getMessage(),
@@ -132,21 +135,19 @@ class PollController extends Controller
     /**
      * Edit a poll the user created — only legal while the poll
      * has zero votes. UpdatePollRequest::authorize() handles both
-     * the ownership and the vote-lock check; reaching this method
-     * means we're cleared to write.
+     * the initial ownership and vote-lock checks. The service must
+     * recheck the explicit actor under its transaction locks.
      */
     public function update(UpdatePollRequest $request, Poll $poll): JsonResponse
     {
         try {
-            $updated = $this->pollService->updatePoll($poll, $request->validated());
+            $updated = $this->pollService->updatePoll($poll, $request->validated(), $request->user()->id);
 
             return ApiService::success(new PollResource($updated));
         } catch (PollVotingException $e) {
-            // Vote-lock race: a vote committed between authorize()
-            // and the updatePoll transaction lock. The service
-            // throws `poll_has_votes_cannot_edit` with HTTP 403 —
-            // surface it as such so the client toast translates
-            // correctly instead of falling through to a generic 500.
+            // Authorization can become stale while the request is in flight.
+            // Preserve the service's actor/ownership/vote-lock error rather
+            // than turning a transaction-level rejection into a generic 500.
             return ApiService::error($e->getCode(), [$e->getMessage()]);
         } catch (Throwable $e) {
             Log::error('Poll update failed', [
@@ -244,27 +245,30 @@ class PollController extends Controller
 
             $fileService = resolve(FileUploadServiceContract::class);
 
-            $data = collect($voters->items())->map(function ($vote) use ($fileService) {
-                $user = $vote->user;
-                $avatarUrl = null;
-                if ($user->avatar) {
-                    try {
-                        $avatarUrl = $fileService->temporaryUrl(
-                            $user->avatar,
-                            (int) config('e-syrians.files.avatar.ttl', 60),
-                        );
-                    } catch (Exception $e) {
-                        $avatarUrl = null;
+            // Defend against erasure between the vote query and eager loading.
+            $data = collect($voters->items())
+                ->filter(fn (PollVote $vote): bool => $vote->user !== null && ! $vote->user->trashed())
+                ->values()->map(function ($vote) use ($fileService) {
+                    $user = $vote->user;
+                    $avatarUrl = null;
+                    if ($user->avatar) {
+                        try {
+                            $avatarUrl = $fileService->temporaryUrl(
+                                $user->avatar,
+                                (int) config('e-syrians.files.avatar.ttl', 60),
+                            );
+                        } catch (Exception $e) {
+                            $avatarUrl = null;
+                        }
                     }
-                }
 
-                return [
-                    'id' => $user->uuid,
-                    'name' => $user->name,
-                    'surname' => $user->surname,
-                    'avatar' => $avatarUrl,
-                ];
-            });
+                    return [
+                        'id' => $user->uuid,
+                        'name' => $user->name,
+                        'surname' => $user->surname,
+                        'avatar' => $avatarUrl,
+                    ];
+                });
 
             return ApiService::success([
                 'data' => $data,

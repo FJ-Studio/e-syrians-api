@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Hermetic deployment test double: no PHP, Laravel, Redis or provider calls.
+printf '%s|%s|%s|%s\n' "$PWD" "${1:-}" "${2:-}" "${3:-}"
+if [[ "${2:-}" == "${DEPLOY_TEST_FAIL_COMMAND:-}" ]]; then
+    exit 17
+fi
